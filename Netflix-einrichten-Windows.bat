@@ -1,39 +1,51 @@
 @echo off
 title Katti - Netflix-Signatur einrichten
 cd /d "%~dp0"
-set PY=
-where py >nul 2>nul && set PY=py
+set "PY="
+where py >nul 2>nul && set "PY=py"
+if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Launcher\py.exe"
+if not defined PY if exist "%WINDIR%\py.exe" set "PY=%WINDIR%\py.exe"
+if not defined PY (
+  echo  Python fehlt noch - ich installiere es jetzt automatisch ^(1-2 Minuten^) ...
+  winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements
+  if exist "%LOCALAPPDATA%\Programs\Python\Launcher\py.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Launcher\py.exe"
+  if exist "%WINDIR%\py.exe" set "PY=%WINDIR%\py.exe"
+)
 if not defined PY (
   echo.
-  echo  Python fehlt noch. Bitte installieren: https://www.python.org/downloads/
-  echo  Wichtig: Beim Installieren den Haken bei "Add python.exe to PATH" setzen.
-  echo  Danach dieses Fenster schliessen und die Datei nochmal doppelklicken.
-  echo.
+  echo  Python konnte nicht automatisch installiert werden.
+  echo  Bitte von https://www.python.org/downloads/ installieren und dabei
+  echo  den Haken bei "Add python.exe to PATH" setzen. Danach diese Datei nochmal starten.
   start "" https://www.python.org/downloads/
   pause
   exit /b 1
 )
-echo  Schritt 1/2: castLabs-Werkzeug installieren ...
-%PY% -m pip install --upgrade castlabs-evs
+echo.
+echo  Schritt 1/3: castLabs-Werkzeug installieren ...
+"%PY%" -m pip install --upgrade castlabs-evs
 if errorlevel 1 goto fehler
 echo.
-echo  Schritt 2/2: castLabs-Konto ^(kostenlos^)
-echo  Neues Konto: Du gibst E-Mail, Name, Firma ^(z. B. "privat"^), Kontoname und Passwort ein
-echo  und bekommst einen Bestaetigungscode per E-Mail.
+echo  Schritt 2/3: castLabs-Konto ^(kostenlos^)
+echo  Neues Konto: Du gibst Kontoname, Passwort, E-Mail, Vor- und Nachname und eine
+echo  Organisation ^(einfach "privat"^) ein und bekommst einen Code per E-Mail.
+echo  WICHTIG: Kontoname und Passwort gut merken - die brauchst du gleich nochmal.
 echo.
 choice /c jn /m "  Hast du schon ein castLabs-Konto"
 if errorlevel 2 (
-  %PY% -m castlabs_evs.account signup
+  "%PY%" -m castlabs_evs.account signup
 ) else (
-  %PY% -m castlabs_evs.account reauth
+  "%PY%" -m castlabs_evs.account reauth
 )
 if errorlevel 1 goto fehler
 echo.
-echo  Fertig! Ab jetzt bekommt Katti beim Bauen die Netflix-Signatur:
-echo   - Am PC: einfach "Katti-bauen-Windows.bat" doppelklicken.
-echo   - Bei GitHub: Kontoname und Passwort als Secrets EVS_ACCOUNT_NAME und EVS_PASSWD eintragen.
+echo  Schritt 3/3: Kontoname und Passwort bei GitHub hinterlegen
+echo  Gleich oeffnet sich GitHub. Dort zweimal auf "New repository secret" klicken:
+echo     Name: EVS_ACCOUNT_NAME   Secret: dein castLabs-Kontoname
+echo     Name: EVS_PASSWD         Secret: dein castLabs-Passwort
+echo  Danach Claude Bescheid sagen - dann kommt Katti mit Netflix als Update.
 echo.
 pause
+start "" https://github.com/GermanPresident/katti/settings/secrets/actions
 exit /b 0
 
 :fehler
