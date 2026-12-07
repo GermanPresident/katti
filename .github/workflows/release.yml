@@ -5,6 +5,10 @@ name: Katti bauen
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/release.yml
   workflow_dispatch:
   workflow_call:
     inputs:
