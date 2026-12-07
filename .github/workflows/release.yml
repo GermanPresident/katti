@@ -1,0 +1,108 @@
+# Baut Katti für Windows und Mac und veröffentlicht es als GitHub-Release.
+# Die installierte App holt sich neue Releases automatisch (electron-updater).
+name: Katti bauen
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Stand, der gebaut wird (z. B. ein Tag)
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Bauen (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+      EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: castLabs-Signatur vorbereiten (für Netflix & Co.)
+        if: env.EVS_ACCOUNT_NAME != ''
+        shell: bash
+        run: |
+          python -m pip install --upgrade castlabs-evs
+          python -m castlabs_evs.account reauth --no-ask
+          echo "KATTI_PYTHON=python" >> "$GITHUB_ENV"
+
+      - name: Update-Quelle eintragen
+        shell: bash
+        run: |
+          export OWNER="${GITHUB_REPOSITORY%%/*}" REPO="${GITHUB_REPOSITORY#*/}"
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.build.publish=[{provider:'github',owner:process.env.OWNER,repo:process.env.REPO}];fs.writeFileSync('package.json',JSON.stringify(p,null,2));"
+
+      - name: Bausteine laden
+        run: npm install
+
+      - name: Katti bauen
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then npx electron-builder --win --publish never; else npx electron-builder --mac --publish never; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: katti-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest*.yml
+
+  release:
+    name: Veröffentlichen
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: GitHub-Release anlegen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          ls -la dist
+          cat > notes.md <<NOTES
+          **Katti $VERSION**
+
+          - **Windows:** \`Katti-Setup-$VERSION.exe\` herunterladen und doppelklicken. Danach liegt Katti auf dem Desktop und aktualisiert sich selbst.
+          - **Mac:** \`Katti-$VERSION-arm64.dmg\` (Apple-Chip M1/M2/M3/M4) oder \`Katti-$VERSION-x64.dmg\` (ältere Intel-Macs).
+          NOTES
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Katti $VERSION" --notes-file notes.md --target "$(git rev-parse HEAD)"
+          fi

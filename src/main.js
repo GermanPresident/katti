@@ -1,0 +1,1326 @@
+'use strict';
+// ─────────────────────────────────────────────────────────────
+//  Katti – Hauptprozess
+//  Fenster, Tabs, Seitenleiste, Tastenkürzel, Downloads, Menüs
+// ─────────────────────────────────────────────────────────────
+const {
+  app, BrowserWindow, WebContentsView, Menu, ipcMain, protocol, session,
+  shell, clipboard, screen,
+  components // nur in castLabs-Electron (Widevine für Netflix & Co.) vorhanden
+} = require('electron');
+const path = require('path');
+const fs = require('fs');
+const config = require('./config');
+const search = require('./search');
+const adblock = require('./adblock');
+const permissions = require('./permissions');
+const updater = require('./updater');
+
+const isMac = process.platform === 'darwin';
+const NEWTAB = 'katti://neuer-tab/';
+const SETTINGS = 'katti://einstellungen/';
+const PAGE_FILES = { 'neuer-tab': 'newtab.html', einstellungen: 'settings.html', fehler: 'error.html' };
+const ROOTS = {
+  ui: path.join(__dirname, 'ui'),
+  assets: path.join(__dirname, 'assets'),
+  pages: path.join(__dirname, 'pages')
+};
+const TABSTRIP_HEIGHT = 40;
+const COLORS = { page: '#121216', strip: '#17171d', text: '#ece8e1' };
+const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2'
+};
+const CSP = [
+  "default-src 'self' katti:",
+  "img-src 'self' katti: https: http: data:",
+  "style-src 'self' katti: 'unsafe-inline'",
+  "script-src 'self' katti:",
+  "connect-src 'self' katti:",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'"
+].join('; ');
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'katti', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+]);
+
+// Browser-Kennung: Normale Seiten sehen eine saubere Chrome-Kennung (sonst sperren manche Seiten aus).
+// Bei der Google-Anmeldung meldet sich Katti dagegen ehrlich mit Namen – so verlangt es Google
+// von Browsern, und genau das verhindert die Meldung „Browser möglicherweise nicht sicher“.
+const HONEST_UA = app.userAgentFallback;
+app.userAgentFallback = HONEST_UA
+  .replace(/\s?Electron\/\S+/i, '')
+  .replace(/\s?Katti\/\S+/i, '');
+const CLEAN_UA = app.userAgentFallback;
+const GOOGLE_LOGIN_RE = /^https:\/\/accounts\.google\.com\//i;
+
+// ── Zustand ──────────────────────────────────────────────────
+let win = null;
+let uiHeight = 84;
+const tabs = new Map();
+let order = [];
+let activeId = null;
+let nextTabId = 1;
+const closedTabs = [];
+let sidebar = null;
+let sidebarOpen = false;
+let htmlFullscreen = false;
+let userFullscreen = false;
+const downloads = new Map();
+let nextDownloadId = 1;
+let stateTimer = null;
+let sessionTimer = null;
+const pendingUrls = [];
+let started = false;
+const widevine = { state: components ? 'laedt' : 'fehlt', version: null, error: null };
+
+// ── Hilfsfunktionen ──────────────────────────────────────────
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+
+function isKattiPageUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'katti:' && Object.prototype.hasOwnProperty.call(PAGE_FILES, u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function errorTarget(url) {
+  try { return new URL(url).searchParams.get('url') || ''; } catch { return ''; }
+}
+
+function alive(tab) {
+  return tab && tab.wc && !tab.wc.isDestroyed();
+}
+
+function currentUrl(tab) {
+  if (!tab) return '';
+  if (tab.pendingUrl) return tab.pendingUrl;
+  if (alive(tab)) return tab.wc.getURL() || tab.url || '';
+  return tab.url || '';
+}
+
+function displayUrl(url) {
+  if (!url || url.startsWith(NEWTAB)) return '';
+  if (url.startsWith('katti://fehler')) return errorTarget(url) || '';
+  return url;
+}
+
+function isRestorable(url) {
+  if (!url) return false;
+  if (/^https?:\/\//i.test(url) || /^file:\/\//i.test(url)) return true;
+  return isKattiPageUrl(url) && !url.startsWith('katti://fehler');
+}
+
+function sameUrl(a, b) {
+  const norm = (u) => String(u || '').trim().toLowerCase()
+    .replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+  return norm(a) === norm(b);
+}
+
+function active() {
+  return tabs.get(activeId) || null;
+}
+
+function tabByWc(wc) {
+  for (const t of tabs.values()) if (t.wc === wc) return t;
+  return null;
+}
+
+function tabByWcId(id) {
+  if (typeof id !== 'number') return null;
+  for (const t of tabs.values()) if (alive(t) && t.wc.id === id) return t;
+  return null;
+}
+
+function sendUI(channel, data) {
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, data);
+}
+
+function compact(items) {
+  const out = [];
+  for (const item of items) {
+    if (!item) continue;
+    if (item.type === 'separator' && (!out.length || out[out.length - 1].type === 'separator')) continue;
+    out.push(item);
+  }
+  while (out.length && out[out.length - 1].type === 'separator') out.pop();
+  return out;
+}
+
+const SEP = { type: 'separator' };
+
+// ── Katti-eigene Seiten (katti://…) ──────────────────────────
+function registerProtocol() {
+  protocol.handle('katti', async (request) => {
+    let u;
+    try { u = new URL(request.url); } catch { return new Response('Ungültig', { status: 400 }); }
+    let root;
+    let rel = decodeURIComponent(u.pathname || '/');
+    if (u.hostname === 'ui') {
+      root = ROOTS.ui;
+      if (rel === '/' || rel === '') rel = '/index.html';
+    } else if (u.hostname === 'assets') {
+      root = ROOTS.assets;
+    } else if (PAGE_FILES[u.hostname]) {
+      root = ROOTS.pages;
+      if (rel === '/' || rel === '') rel = '/' + PAGE_FILES[u.hostname];
+    } else {
+      return new Response('Nicht gefunden', { status: 404 });
+    }
+    const file = path.normalize(path.join(root, rel));
+    if (!file.startsWith(root + path.sep)) return new Response('Verboten', { status: 403 });
+    try {
+      const body = await fs.promises.readFile(file);
+      return new Response(body, {
+        headers: {
+          'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+          'content-security-policy': CSP,
+          'cache-control': 'no-cache'
+        }
+      });
+    } catch {
+      return new Response('Nicht gefunden', { status: 404 });
+    }
+  });
+}
+
+// ── Fenster ──────────────────────────────────────────────────
+function validBounds(b) {
+  if (!b || ![b.x, b.y, b.width, b.height].every(Number.isFinite)) return null;
+  if (b.width < 400 || b.height < 300) return null;
+  const visible = screen.getAllDisplays().some(({ workArea: a }) =>
+    b.x + b.width - 80 > a.x && b.x + 80 < a.x + a.width && b.y + 40 > a.y && b.y < a.y + a.height - 40);
+  return visible ? b : null;
+}
+
+function createWindow() {
+  const saved = config.get().window;
+  const bounds = validBounds(saved);
+  const options = {
+    width: bounds ? bounds.width : 1280,
+    height: bounds ? bounds.height : 820,
+    minWidth: 520,
+    minHeight: 360,
+    show: false,
+    title: 'Katti',
+    backgroundColor: COLORS.page,
+    titleBarStyle: 'hidden',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-ui.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  };
+  if (bounds) { options.x = bounds.x; options.y = bounds.y; }
+  const iconPath = path.join(ROOTS.assets, 'icon.png');
+  if (!isMac && fs.existsSync(iconPath)) options.icon = iconPath;
+  if (isMac) {
+    options.trafficLightPosition = { x: 14, y: 13 };
+  } else {
+    options.titleBarOverlay = { color: COLORS.strip, symbolColor: COLORS.text, height: TABSTRIP_HEIGHT };
+  }
+
+  win = new BrowserWindow(options);
+  if (saved && saved.maximized && bounds) win.maximize();
+
+  let shown = false;
+  const show = () => { if (!shown && win && !win.isDestroyed()) { shown = true; win.show(); } };
+  win.once('ready-to-show', show);
+  setTimeout(show, 3000);
+
+  for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+    win.on(ev, () => { layout(); scheduleState(); });
+  }
+  win.on('close', () => { saveWindowState(); saveSessionNow(); });
+  win.on('closed', () => { win = null; app.quit(); });
+
+  const ui = win.webContents;
+  ui.on('before-input-event', shortcutHandler(null));
+  ui.setWindowOpenHandler(() => ({ action: 'deny' }));
+  ui.on('will-navigate', (e) => e.preventDefault());
+  ui.loadURL('katti://ui/').catch((err) => console.error('[Katti] Leiste konnte nicht laden:', err));
+}
+
+function saveWindowState() {
+  if (!win || win.isDestroyed()) return;
+  const b = win.getNormalBounds();
+  config.set({ window: { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() } });
+}
+
+function layout() {
+  if (!win || win.isDestroyed()) return;
+  const [w, h] = win.getContentSize();
+  const top = htmlFullscreen ? 0 : uiHeight;
+  const wanted = config.get().sidebarWidth || 420;
+  const sideW = sidebarOpen && !htmlFullscreen ? Math.max(280, Math.min(wanted, Math.floor(w * 0.6))) : 0;
+  const tabW = Math.max(0, w - sideW - (sideW ? 1 : 0));
+  const height = Math.max(0, h - top);
+  for (const t of tabs.values()) t.view.setBounds({ x: 0, y: top, width: tabW, height });
+  if (sidebar) {
+    sidebar.setVisible(sideW > 0);
+    if (sideW) sidebar.setBounds({ x: w - sideW, y: top, width: sideW, height });
+  }
+}
+
+// ── Tabs ─────────────────────────────────────────────────────
+function createTab(url = NEWTAB, opts = {}) {
+  const { activate = true, afterId = null, lazy = false, title = '' } = opts;
+  const view = new WebContentsView({
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-page.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: true
+    }
+  });
+  view.setBackgroundColor(COLORS.page);
+  const tab = {
+    id: nextTabId++,
+    view,
+    wc: view.webContents,
+    url,
+    title: title || (url.startsWith(NEWTAB) ? 'Neuer Tab' : hostOf(url)),
+    favicon: null,
+    loading: !lazy,
+    audible: false,
+    blocked: 0,
+    pendingUrl: lazy ? url : null
+  };
+  tabs.set(tab.id, tab);
+  if (afterId != null && order.includes(afterId)) {
+    let idx = order.indexOf(afterId) + 1;
+    // Mehrere Links aus demselben Tab landen hintereinander.
+    while (idx < order.length && tabs.get(order[idx]) && tabs.get(order[idx]).openerId === afterId) idx++;
+    order.splice(idx, 0, tab.id);
+    tab.openerId = afterId;
+  } else {
+    order.push(tab.id);
+  }
+  view.setVisible(false);
+  win.contentView.addChildView(view);
+  wireTab(tab);
+  if (!lazy) tab.wc.loadURL(url).catch(() => { /* Fehler zeigt die Fehlerseite */ });
+  if (activate) activateTab(tab.id);
+  else { layout(); scheduleState(); }
+  scheduleSessionSave();
+  return tab;
+}
+
+function wireTab(tab) {
+  const wc = tab.wc;
+  wc.on('page-title-updated', (_e, title) => { tab.title = title; scheduleState(); scheduleSessionSave(); });
+  wc.on('page-favicon-updated', (_e, favicons) => { tab.favicon = (favicons && favicons[0]) || null; scheduleState(); });
+  wc.on('did-start-loading', () => { tab.loading = true; scheduleState(); });
+  wc.on('did-stop-loading', () => { tab.loading = false; scheduleState(); });
+  wc.on('did-start-navigation', (details, legacyUrl, legacyInPlace, legacyMainFrame) => {
+    const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : legacyMainFrame;
+    const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : legacyInPlace;
+    if (isMain && !same) { tab.blocked = 0; scheduleState(); }
+  });
+  wc.on('did-navigate', (_e, url) => {
+    tab.url = url;
+    tab.favicon = null;
+    scheduleState();
+    scheduleSessionSave();
+  });
+  wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    tab.url = url;
+    scheduleState();
+    scheduleSessionSave();
+  });
+  wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || !url || url.startsWith('katti:')) return;
+    const q = new URLSearchParams({ url, code: String(code), desc: String(desc || '') });
+    wc.loadURL('katti://fehler/?' + q.toString()).catch(() => {});
+  });
+  wc.on('render-process-gone', (_e, details) => {
+    if (details && details.reason === 'clean-exit') return;
+    const target = displayUrl(tab.url) || '';
+    tab.title = 'Tab abgestürzt';
+    const q = new URLSearchParams({ url: target, code: 'crash', desc: String((details && details.reason) || '') });
+    setTimeout(() => { if (alive(tab)) wc.loadURL('katti://fehler/?' + q.toString()).catch(() => {}); }, 50);
+    scheduleState();
+  });
+  wc.on('did-finish-load', () => {
+    if (tab.id === activeId && (wc.getURL() || '').startsWith(NEWTAB)) wc.focus();
+  });
+  wc.on('audio-state-changed', (e) => { tab.audible = !!(e && e.audible); scheduleState(); });
+  wc.on('found-in-page', (_e, r) => {
+    if (tab.id === activeId && r) sendUI('ui:find-result', { active: r.activeMatchOrdinal || 0, total: r.matches || 0 });
+  });
+  wc.on('enter-html-full-screen', () => {
+    htmlFullscreen = true;
+    if (win && !win.isFullScreen()) win.setFullScreen(true);
+    layout();
+  });
+  wc.on('leave-html-full-screen', () => {
+    htmlFullscreen = false;
+    if (win && win.isFullScreen() && !userFullscreen) win.setFullScreen(false);
+    layout();
+  });
+  wc.on('zoom-changed', (_e, direction) => zoom(tab, direction === 'in' ? 1 : -1));
+  wc.on('will-navigate', (e, url) => {
+    // Fremde Webseiten dürfen nicht auf Katti-Seiten umleiten.
+    if (String(url).startsWith('katti:') && !(wc.getURL() || '').startsWith('katti:')) e.preventDefault();
+  });
+  wc.setWindowOpenHandler((details) => handleWindowOpen(tab, details));
+  wc.on('context-menu', (_e, params) => showContextMenu(wc, params, tab));
+  wc.on('before-input-event', shortcutHandler(wc));
+}
+
+function handleWindowOpen(tab, { url, disposition, features }) {
+  const fromKatti = (tab.wc.getURL() || '').startsWith('katti:');
+  if (String(url).startsWith('katti:') && !fromKatti) return { action: 'deny' };
+  if (disposition === 'new-window' && features) {
+    // Echte Pop-ups (z. B. Anmeldefenster) bleiben eigene kleine Fenster.
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        width: 520,
+        height: 700,
+        autoHideMenuBar: true,
+        backgroundColor: '#ffffff',
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+      }
+    };
+  }
+  createTab(url, { activate: disposition !== 'background-tab', afterId: tab.id });
+  return { action: 'deny' };
+}
+
+function activateTab(id) {
+  const tab = tabs.get(id);
+  if (!tab) return;
+  if (activeId !== null && activeId !== id) {
+    const old = tabs.get(activeId);
+    if (old) {
+      old.view.setVisible(false);
+      if (alive(old)) old.wc.stopFindInPage('clearSelection');
+    }
+  }
+  activeId = id;
+  if (tab.pendingUrl) {
+    const url = tab.pendingUrl;
+    tab.pendingUrl = null;
+    tab.loading = true;
+    tab.wc.loadURL(url).catch(() => {});
+  }
+  tab.view.setVisible(true);
+  layout();
+  if (alive(tab)) tab.wc.focus();
+  sendUI('ui:tab-switched', { id });
+  scheduleState();
+  scheduleSessionSave();
+}
+
+function closeTab(id) {
+  const tab = tabs.get(id);
+  if (!tab) return;
+  const idx = order.indexOf(id);
+  const url = currentUrl(tab);
+  const restoreUrl = url.startsWith('katti://fehler') ? errorTarget(url) : url;
+  if (restoreUrl && !restoreUrl.startsWith(NEWTAB)) {
+    closedTabs.push({ url: restoreUrl, index: idx });
+    if (closedTabs.length > 25) closedTabs.shift();
+  }
+  order.splice(idx, 1);
+  tabs.delete(id);
+  for (const t of tabs.values()) if (t.openerId === id) t.openerId = null;
+  if (win && !win.isDestroyed()) win.contentView.removeChildView(tab.view);
+  try { if (alive(tab)) tab.wc.close(); } catch { /* schon weg */ }
+
+  if (!order.length) {
+    activeId = null;
+    createTab(NEWTAB);
+    return;
+  }
+  if (activeId === id) {
+    activeId = null;
+    activateTab(order[Math.min(idx, order.length - 1)]);
+  } else {
+    scheduleState();
+  }
+  scheduleSessionSave();
+}
+
+function reopenClosed() {
+  const last = closedTabs.pop();
+  if (!last) return;
+  const tab = createTab(last.url, { activate: true });
+  const idx = Math.min(last.index, order.length - 1);
+  order = order.filter((x) => x !== tab.id);
+  order.splice(idx, 0, tab.id);
+  scheduleState();
+}
+
+function loadInTab(tab, url) {
+  if (!url) return;
+  if (url.startsWith('katti:') && !isKattiPageUrl(url)) return;
+  if (!tab) { createTab(url); return; }
+  tab.pendingUrl = null;
+  tab.wc.loadURL(url).catch(() => {});
+  tab.wc.focus();
+}
+
+function openSettings() {
+  for (const t of tabs.values()) {
+    if (currentUrl(t).startsWith(SETTINGS)) { activateTab(t.id); return; }
+  }
+  createTab(SETTINGS);
+}
+
+function moveTab(delta) {
+  if (order.length < 2 || activeId === null) return;
+  const idx = order.indexOf(activeId);
+  activateTab(order[(idx + delta + order.length) % order.length]);
+}
+
+function navHistory(tab) {
+  return alive(tab) ? tab.wc.navigationHistory : null;
+}
+
+function goBack(tab) {
+  const h = navHistory(tab);
+  if (h && h.canGoBack()) h.goBack();
+}
+
+function goForward(tab) {
+  const h = navHistory(tab);
+  if (h && h.canGoForward()) h.goForward();
+}
+
+function zoom(tab, dir) {
+  if (!alive(tab)) return;
+  const f = tab.wc.getZoomFactor();
+  let next = 1;
+  if (dir > 0) next = ZOOM_STEPS.find((s) => s > f + 0.01) || ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  else if (dir < 0) next = [...ZOOM_STEPS].reverse().find((s) => s < f - 0.01) || ZOOM_STEPS[0];
+  tab.wc.setZoomFactor(next);
+  scheduleState();
+}
+
+function toggleStar() {
+  const t = active();
+  if (!t) return;
+  const url = currentUrl(t);
+  if (!/^https?:\/\//i.test(url)) return;
+  const links = config.get().quickLinks.slice();
+  const idx = links.findIndex((l) => sameUrl(l.url, url));
+  if (idx >= 0) links.splice(idx, 1);
+  else links.push({ title: String(t.title || hostOf(url)).slice(0, 40), url });
+  config.set({ quickLinks: links.slice(0, 48) });
+  broadcastConfig();
+  scheduleState();
+}
+
+// ── Claude-Seitenleiste ──────────────────────────────────────
+function sidebarUrl() {
+  const url = config.get().sidebarUrl;
+  return /^https:\/\//i.test(url || '') ? url : config.DEFAULTS.sidebarUrl;
+}
+
+function createSidebar() {
+  sidebar = new WebContentsView({
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true }
+  });
+  sidebar.setBackgroundColor(COLORS.page);
+  win.contentView.addChildView(sidebar);
+  const wc = sidebar.webContents;
+  wc.setWindowOpenHandler(({ url, disposition, features }) => {
+    if (disposition === 'new-window' && features) return { action: 'allow' };
+    if (!String(url).startsWith('katti:')) createTab(url, { activate: true });
+    return { action: 'deny' };
+  });
+  wc.on('will-navigate', (e, url) => { if (String(url).startsWith('katti:')) e.preventDefault(); });
+  wc.on('context-menu', (_e, params) => showContextMenu(wc, params, null));
+  wc.on('before-input-event', shortcutHandler(wc));
+  wc.loadURL(sidebarUrl()).catch(() => {});
+}
+
+function toggleSidebar(force) {
+  sidebarOpen = typeof force === 'boolean' ? force : !sidebarOpen;
+  if (sidebarOpen && !sidebar) createSidebar();
+  config.set({ sidebarOpen });
+  layout();
+  scheduleState();
+  if (sidebarOpen && sidebar) sidebar.webContents.focus();
+  else if (active()) active().wc.focus();
+}
+
+// ── Tastenkürzel ─────────────────────────────────────────────
+function shortcutAction(input) {
+  if (!input || input.type !== 'keyDown') return null;
+  const key = String(input.key || '').toLowerCase();
+  const code = String(input.code || '');
+  const mod = isMac ? input.meta : input.control;
+
+  if (isMac && input.meta && input.control && key === 'f') return 'fullscreen';
+  if (mod && input.shift && key === 'k') return 'sidebar';
+  if (mod && input.shift && key === 't') return 'reopen';
+  if (mod && input.shift && key === 'i') return 'devtools';
+  if (mod && input.shift && key === 'r') return 'hardreload';
+  if (mod && !input.alt && key === '+') return 'zoomin'; // US-Tastatur: „+“ braucht Umschalt
+  if (mod && !input.alt && !input.shift) {
+    const digit = /^Digit([1-9])$/.exec(code);
+    if (digit) return 'tab' + digit[1];
+    switch (key) {
+      case 't': case 'n': return 'newtab';
+      case 'w': return 'close';
+      case 'l': return 'address';
+      case 'r': return 'reload';
+      case 'f': return 'find';
+      case 'd': return 'star';
+      case 'p': return 'print';
+      case ',': return 'settings';
+      case '+': case '=': return 'zoomin';
+      case '-': return 'zoomout';
+      case '0': return 'zoomreset';
+      case '[': return isMac ? 'back' : null;
+      case ']': return isMac ? 'forward' : null;
+      default: break;
+    }
+    if (code === 'NumpadAdd') return 'zoomin';
+    if (code === 'NumpadSubtract') return 'zoomout';
+  }
+  if (input.control && key === 'tab') return input.shift ? 'prevtab' : 'nexttab';
+  if (input.control && !input.shift && code === 'PageDown') return 'nexttab';
+  if (input.control && !input.shift && code === 'PageUp') return 'prevtab';
+  if (!isMac && input.alt && !input.control && !input.shift) {
+    if (key === 'arrowleft') return 'back';
+    if (key === 'arrowright') return 'forward';
+    if (key === 'd') return 'address';
+    if (key === 'home') return 'home';
+  }
+  if (key === 'f5') return input.control || input.shift ? 'hardreload' : 'reload';
+  if (key === 'f6') return 'address';
+  if (key === 'f11' && !isMac) return 'fullscreen';
+  if (key === 'f12' || (isMac && input.meta && input.alt && key === 'i')) return 'devtools';
+  return null;
+}
+
+function shortcutHandler(sourceWc) {
+  return (event, input) => {
+    const action = shortcutAction(input);
+    if (!action) return;
+    event.preventDefault();
+    runAction(action, sourceWc);
+  };
+}
+
+function runAction(action, sourceWc = null) {
+  const tab = active();
+  const fromSidebar = sidebar && sourceWc && sourceWc === sidebar.webContents;
+  const target = fromSidebar ? sourceWc : (alive(tab) ? tab.wc : null);
+  switch (action) {
+    case 'newtab': createTab(NEWTAB); break;
+    case 'close': if (tab) closeTab(tab.id); break;
+    case 'reopen': reopenClosed(); break;
+    case 'address':
+      if (win) { win.webContents.focus(); sendUI('ui:focus-address', {}); }
+      break;
+    case 'reload': if (target) target.reload(); break;
+    case 'hardreload': if (target) target.reloadIgnoringCache(); break;
+    case 'find':
+      if (win && tab) { win.webContents.focus(); sendUI('ui:find-open', {}); }
+      break;
+    case 'star': toggleStar(); break;
+    case 'sidebar': toggleSidebar(); break;
+    case 'print': if (target) target.print(); break;
+    case 'zoomin': zoom(tab, 1); break;
+    case 'zoomout': zoom(tab, -1); break;
+    case 'zoomreset': zoom(tab, 0); break;
+    case 'nexttab': moveTab(1); break;
+    case 'prevtab': moveTab(-1); break;
+    case 'back': goBack(tab); break;
+    case 'forward': goForward(tab); break;
+    case 'home': loadInTab(tab, NEWTAB); break;
+    case 'settings': openSettings(); break;
+    case 'fullscreen':
+      if (win) { userFullscreen = !win.isFullScreen(); win.setFullScreen(userFullscreen); }
+      break;
+    case 'devtools':
+      if (target) {
+        if (target.isDevToolsOpened()) target.closeDevTools();
+        else target.openDevTools({ mode: 'detach' });
+      }
+      break;
+    default: {
+      const m = /^tab([1-9])$/.exec(action);
+      if (m && order.length) {
+        const n = Number(m[1]);
+        activateTab(n === 9 ? order[order.length - 1] : order[Math.min(n - 1, order.length - 1)]);
+      }
+    }
+  }
+}
+
+// ── Menüs ────────────────────────────────────────────────────
+function buildAppMenu() {
+  const act = (a) => () => runAction(a);
+  const template = [];
+  if (isMac) {
+    template.push({
+      label: 'Katti',
+      submenu: [
+        { role: 'about', label: 'Über Katti' },
+        SEP,
+        { label: 'Einstellungen …', accelerator: 'Cmd+,', click: act('settings') },
+        SEP,
+        { role: 'hide', label: 'Katti ausblenden' },
+        { role: 'hideOthers', label: 'Andere ausblenden' },
+        { role: 'unhide', label: 'Alle einblenden' },
+        SEP,
+        { role: 'quit', label: 'Katti beenden' }
+      ]
+    });
+  }
+  template.push(
+    {
+      label: 'Ablage',
+      submenu: [
+        { label: 'Neuer Tab', accelerator: 'CmdOrCtrl+T', click: act('newtab') },
+        { label: 'Geschlossenen Tab öffnen', accelerator: 'CmdOrCtrl+Shift+T', click: act('reopen') },
+        { label: 'Tab schließen', accelerator: 'CmdOrCtrl+W', click: act('close') },
+        SEP,
+        { label: 'Drucken …', accelerator: 'CmdOrCtrl+P', click: act('print') },
+        ...(isMac ? [] : [SEP, { role: 'quit', label: 'Beenden' }])
+      ]
+    },
+    {
+      label: 'Bearbeiten',
+      submenu: [
+        { role: 'undo', label: 'Rückgängig' },
+        { role: 'redo', label: 'Wiederholen' },
+        SEP,
+        { role: 'cut', label: 'Ausschneiden' },
+        { role: 'copy', label: 'Kopieren' },
+        { role: 'paste', label: 'Einfügen' },
+        { role: 'selectAll', label: 'Alles auswählen' },
+        SEP,
+        { label: 'Auf Seite suchen …', accelerator: 'CmdOrCtrl+F', click: act('find') }
+      ]
+    },
+    {
+      label: 'Ansicht',
+      submenu: [
+        { label: 'Neu laden', accelerator: 'CmdOrCtrl+R', click: act('reload') },
+        { label: 'Neu laden ohne Zwischenspeicher', accelerator: 'CmdOrCtrl+Shift+R', click: act('hardreload') },
+        SEP,
+        { label: 'Vergrößern', accelerator: 'CmdOrCtrl+Plus', click: act('zoomin') },
+        { label: 'Verkleinern', accelerator: 'CmdOrCtrl+-', click: act('zoomout') },
+        { label: 'Originalgröße', accelerator: 'CmdOrCtrl+0', click: act('zoomreset') },
+        SEP,
+        { label: 'KI-Seitenleiste', accelerator: 'CmdOrCtrl+Shift+K', click: act('sidebar') },
+        { label: 'Vollbild', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: act('fullscreen') },
+        { label: 'Entwicklertools', accelerator: isMac ? 'Alt+Cmd+I' : 'F12', click: act('devtools') }
+      ]
+    },
+    {
+      label: 'Verlauf',
+      submenu: [
+        { label: 'Zurück', accelerator: isMac ? 'Cmd+[' : 'Alt+Left', click: act('back') },
+        { label: 'Vorwärts', accelerator: isMac ? 'Cmd+]' : 'Alt+Right', click: act('forward') },
+        { label: 'Nächster Tab', accelerator: 'Ctrl+Tab', click: act('nexttab') },
+        { label: 'Vorheriger Tab', accelerator: 'Ctrl+Shift+Tab', click: act('prevtab') }
+      ]
+    }
+  );
+  if (isMac) template.push({ role: 'windowMenu', label: 'Fenster' });
+  return Menu.buildFromTemplate(template);
+}
+
+function popupMenu(items, x, y) {
+  if (!win) return;
+  const opts = { window: win };
+  if (Number.isFinite(x) && Number.isFinite(y)) { opts.x = x; opts.y = y; }
+  Menu.buildFromTemplate(compact(items)).popup(opts);
+}
+
+function showAppMenu(x, y) {
+  const t = active();
+  const pct = alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100;
+  popupMenu([
+    { label: 'Neuer Tab', accelerator: 'CmdOrCtrl+T', click: () => runAction('newtab') },
+    { label: 'Geschlossenen Tab öffnen', accelerator: 'CmdOrCtrl+Shift+T', enabled: closedTabs.length > 0, click: () => runAction('reopen') },
+    SEP,
+    { label: 'Auf Seite suchen …', accelerator: 'CmdOrCtrl+F', click: () => runAction('find') },
+    {
+      label: `Zoom (${pct} %)`,
+      submenu: [
+        { label: 'Vergrößern', accelerator: 'CmdOrCtrl+Plus', click: () => runAction('zoomin') },
+        { label: 'Verkleinern', accelerator: 'CmdOrCtrl+-', click: () => runAction('zoomout') },
+        { label: 'Originalgröße', accelerator: 'CmdOrCtrl+0', click: () => runAction('zoomreset') }
+      ]
+    },
+    { label: 'Drucken …', accelerator: 'CmdOrCtrl+P', click: () => runAction('print') },
+    SEP,
+    { label: 'KI-Seitenleiste', type: 'checkbox', checked: sidebarOpen, accelerator: 'CmdOrCtrl+Shift+K', click: () => runAction('sidebar') },
+    { label: 'Vollbild', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => runAction('fullscreen') },
+    SEP,
+    { label: 'Downloads-Ordner öffnen', click: () => shell.openPath(app.getPath('downloads')) },
+    { label: 'Einstellungen', accelerator: 'CmdOrCtrl+,', click: () => runAction('settings') },
+    { label: 'Entwicklertools', click: () => runAction('devtools') },
+    SEP,
+    { label: 'Katti beenden', click: () => app.quit() }
+  ], x, y);
+}
+
+function showTabMenu(id) {
+  const tab = tabs.get(id);
+  if (!tab) return;
+  const muted = alive(tab) && tab.wc.isAudioMuted();
+  const idx = order.indexOf(id);
+  popupMenu([
+    { label: 'Neuer Tab daneben', click: () => createTab(NEWTAB, { afterId: id }) },
+    SEP,
+    { label: 'Neu laden', click: () => { if (tab.pendingUrl) activateTab(id); else if (alive(tab)) tab.wc.reload(); } },
+    { label: 'Duplizieren', click: () => createTab(currentUrl(tab) || NEWTAB, { afterId: id }) },
+    { label: muted ? 'Ton wieder an' : 'Stummschalten', click: () => { if (alive(tab)) { tab.wc.setAudioMuted(!muted); scheduleState(); } } },
+    SEP,
+    { label: 'Tab schließen', click: () => closeTab(id) },
+    { label: 'Andere Tabs schließen', enabled: order.length > 1, click: () => order.filter((x) => x !== id).forEach(closeTab) },
+    { label: 'Tabs rechts schließen', enabled: idx < order.length - 1, click: () => order.slice(idx + 1).forEach(closeTab) }
+  ]);
+}
+
+function showContextMenu(wc, p, tab) {
+  const openerId = tab ? tab.id : activeId;
+  const items = [];
+  const short = (s, n = 28) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+  if (p.linkURL && !p.linkURL.startsWith('javascript:')) {
+    items.push(
+      { label: 'Link in neuem Tab öffnen', click: () => createTab(p.linkURL, { activate: false, afterId: openerId }) },
+      { label: 'Link-Adresse kopieren', click: () => clipboard.writeText(p.linkURL) },
+      SEP
+    );
+  }
+  if (p.mediaType === 'image' && p.srcURL) {
+    items.push(
+      { label: 'Bild in neuem Tab öffnen', click: () => createTab(p.srcURL, { activate: false, afterId: openerId }) },
+      { label: 'Bild speichern', click: () => wc.downloadURL(p.srcURL) },
+      { label: 'Bild kopieren', click: () => wc.copyImageAt(p.x, p.y) },
+      { label: 'Bildadresse kopieren', click: () => clipboard.writeText(p.srcURL) },
+      SEP
+    );
+  }
+  if (p.isEditable) {
+    if (p.misspelledWord) {
+      const suggestions = (p.dictionarySuggestions || []).slice(0, 5);
+      for (const s of suggestions) items.push({ label: s, click: () => wc.replaceMisspelling(s) });
+      if (!suggestions.length) items.push({ label: 'Keine Vorschläge', enabled: false });
+      items.push({ label: 'Zum Wörterbuch hinzufügen', click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, SEP);
+    }
+    const f = p.editFlags || {};
+    items.push(
+      { label: 'Rückgängig', enabled: !!f.canUndo, click: () => wc.undo() },
+      SEP,
+      { label: 'Ausschneiden', enabled: !!f.canCut, click: () => wc.cut() },
+      { label: 'Kopieren', enabled: !!f.canCopy, click: () => wc.copy() },
+      { label: 'Einfügen', enabled: !!f.canPaste, click: () => wc.paste() },
+      { label: 'Alles auswählen', click: () => wc.selectAll() },
+      SEP
+    );
+  } else if (p.selectionText && p.selectionText.trim()) {
+    const text = p.selectionText.trim().replace(/\s+/g, ' ');
+    items.push(
+      { label: 'Kopieren', click: () => wc.copy() },
+      {
+        label: `Mit Katti suchen: „${short(text)}“`,
+        click: () => createTab(search.resolveInput(text.slice(0, 300), config.get().searchEngine), { afterId: openerId })
+      },
+      SEP
+    );
+  }
+  if (!p.linkURL && !p.isEditable && !(p.selectionText && p.selectionText.trim()) && p.mediaType === 'none') {
+    const h = alive({ wc }) ? wc.navigationHistory : null;
+    items.push(
+      { label: 'Zurück', enabled: !!(h && h.canGoBack()), click: () => h && h.goBack() },
+      { label: 'Vorwärts', enabled: !!(h && h.canGoForward()), click: () => h && h.goForward() },
+      { label: 'Neu laden', click: () => wc.reload() },
+      SEP
+    );
+  }
+  items.push({
+    label: 'Untersuchen',
+    click: () => {
+      if (!wc.isDevToolsOpened()) wc.openDevTools({ mode: 'detach' });
+      wc.inspectElement(p.x, p.y);
+    }
+  });
+  popupMenu(items);
+}
+
+function showAdblockMenu(x, y) {
+  const st = adblock.status();
+  const t = active();
+  const items = [];
+  if (st.enabled) {
+    const label = st.mode === 'ghostery' ? 'Werbeblocker ist an'
+      : st.mode === 'einfach' ? 'Werbeblocker ist an (Basisliste)' : 'Werbeblocker startet …';
+    items.push(
+      { label, enabled: false },
+      { label: `Auf dieser Seite blockiert: ${t ? t.blocked : 0}`, enabled: false },
+      { label: `Seit dem Start blockiert: ${st.total}`, enabled: false },
+      SEP,
+      { label: 'Werbeblocker ausschalten (Katti startet neu)', click: () => { config.set({ adblock: false }); restartApp(); } }
+    );
+  } else {
+    items.push(
+      { label: 'Werbeblocker ist aus', enabled: false },
+      SEP,
+      { label: 'Werbeblocker einschalten (Katti startet neu)', click: () => { config.set({ adblock: true }); restartApp(); } }
+    );
+  }
+  popupMenu(items, x, y);
+}
+
+function restartApp() {
+  saveWindowState();
+  saveSessionNow();
+  config.saveNow();
+  app.relaunch();
+  app.exit(0);
+}
+
+// ── Updates & Widevine ───────────────────────────────────────
+function applyUpdate() {
+  const action = updater.apply();
+  if (!action) { updater.check(); return; }
+  if (action.open) { createTab(action.open); return; }
+  if (action.install) {
+    saveWindowState();
+    saveSessionNow();
+    config.saveNow();
+    updater.installNow();
+  }
+}
+
+async function initWidevine() {
+  if (!components) return;
+  try {
+    await components.whenReady();
+    const all = typeof components.status === 'function' ? components.status() : {};
+    const wv = Object.values(all || {}).find((c) => c && /widevine/i.test(String(c.title || c.name || '')));
+    widevine.state = 'bereit';
+    widevine.version = wv && wv.version ? String(wv.version) : null;
+  } catch (err) {
+    widevine.state = 'fehler';
+    widevine.error = String((err && err.message) || err).slice(0, 200);
+    console.error('[Katti] Widevine nicht verfügbar:', err);
+  }
+  broadcastConfig();
+}
+
+// ── Downloads ────────────────────────────────────────────────
+function uniquePath(dir, name) {
+  const clean = String(name || 'download').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 180) || 'download';
+  const ext = path.extname(clean);
+  const base = clean.slice(0, clean.length - ext.length);
+  let candidate = path.join(dir, clean);
+  for (let i = 1; fs.existsSync(candidate) && i < 1000; i++) candidate = path.join(dir, `${base} (${i})${ext}`);
+  return candidate;
+}
+
+function onDownload(_event, item) {
+  const id = nextDownloadId++;
+  const file = uniquePath(app.getPath('downloads'), item.getFilename());
+  item.setSavePath(file);
+  const info = { id, name: path.basename(file), state: 'progressing', received: 0, total: item.getTotalBytes() };
+  downloads.set(id, { item, file, info });
+  sendUI('ui:download', { ...info });
+  let last = 0;
+  item.on('updated', (_e, st) => {
+    info.state = st === 'interrupted' ? 'interrupted' : 'progressing';
+    info.received = item.getReceivedBytes();
+    info.total = item.getTotalBytes();
+    const now = Date.now();
+    if (now - last > 250) { last = now; sendUI('ui:download', { ...info }); }
+  });
+  item.once('done', (_e, st) => {
+    info.state = st;
+    info.received = item.getReceivedBytes();
+    sendUI('ui:download', { ...info });
+  });
+}
+
+// ── Zustand an die Leiste schicken ───────────────────────────
+function tabFavicon(t, url) {
+  if (url.startsWith('katti:')) return 'katti://assets/logo.svg';
+  return t.favicon || null;
+}
+
+function buildState() {
+  const cfg = config.get();
+  const t = active();
+  const url = currentUrl(t);
+  const h = navHistory(t);
+  return {
+    platform: process.platform,
+    fullscreen: !!(win && !win.isDestroyed() && win.isFullScreen()),
+    tabs: order.map((id) => tabs.get(id)).filter(Boolean).map((tab) => {
+      const u = currentUrl(tab);
+      return {
+        id: tab.id,
+        title: tab.title || hostOf(u) || 'Neuer Tab',
+        favicon: tabFavicon(tab, u),
+        loading: !!tab.loading,
+        audible: !!tab.audible,
+        muted: alive(tab) ? tab.wc.isAudioMuted() : false
+      };
+    }),
+    activeId,
+    active: t ? {
+      url: displayUrl(url),
+      isNewTab: !url || url.startsWith(NEWTAB),
+      kind: url.startsWith('https:') ? 'secure' : url.startsWith('http:') ? 'insecure'
+        : url.startsWith('katti:') ? 'katti' : url.startsWith('file:') ? 'file' : 'other',
+      canGoBack: !!(h && h.canGoBack()),
+      canGoForward: !!(h && h.canGoForward()),
+      loading: !!t.loading,
+      blocked: t.blocked,
+      starred: /^https?:/i.test(url) && cfg.quickLinks.some((l) => sameUrl(l.url, url)),
+      search: search.matchSearchUrl(url),
+      zoom: alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100
+    } : null,
+    sidebarOpen,
+    adblock: adblock.status(),
+    update: updater.status(),
+    engines: search.CHIP_ENGINES.map((e) => ({ id: e.id, name: e.name })),
+    defaultEngine: cfg.searchEngine
+  };
+}
+
+function scheduleState() {
+  if (stateTimer) return;
+  stateTimer = setTimeout(() => {
+    stateTimer = null;
+    if (win && !win.isDestroyed()) sendUI('ui:state', buildState());
+  }, 16);
+}
+
+// ── Sitzung (offene Tabs) speichern & wiederherstellen ───────
+function saveSessionNow() {
+  if (!win || win.isDestroyed() || !started) return;
+  const list = [];
+  let activeIndex = 0;
+  for (const id of order) {
+    const t = tabs.get(id);
+    if (!t) continue;
+    let url = currentUrl(t);
+    if (url.startsWith('katti://fehler')) url = errorTarget(url) || NEWTAB;
+    if (!isRestorable(url)) continue;
+    if (id === activeId) activeIndex = list.length;
+    list.push({ url, title: String(t.title || '').slice(0, 120) });
+  }
+  config.set({ session: { tabs: list, active: activeIndex } });
+}
+
+function scheduleSessionSave() {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(saveSessionNow, 1500);
+}
+
+function urlsFromArgs(argv) {
+  return (argv || []).slice(1).filter((a) => /^https?:\/\//i.test(a));
+}
+
+function restoreTabs() {
+  const cfg = config.get();
+  const saved = cfg.restoreSession && cfg.session && Array.isArray(cfg.session.tabs) ? cfg.session.tabs : [];
+  const list = saved.filter((t) => t && typeof t.url === 'string' && isRestorable(t.url)).slice(0, 60);
+  for (const t of list) createTab(t.url, { activate: false, lazy: true, title: t.title });
+  if (order.length) {
+    const want = Math.min(Math.max(0, Number(cfg.session.active) || 0), order.length - 1);
+    activateTab(order[want]);
+  }
+  for (const u of [...urlsFromArgs(process.argv), ...pendingUrls.splice(0)]) createTab(u);
+  if (!order.length) createTab(NEWTAB);
+}
+
+// ── Nachrichten von Leiste und Katti-Seiten ──────────────────
+function fromUI(e) {
+  return !!win && !win.isDestroyed() && e.sender === win.webContents;
+}
+
+function pageTab(e) {
+  const tab = tabByWc(e.sender);
+  if (!tab) return null;
+  const url = (e.senderFrame && e.senderFrame.url) || e.sender.getURL();
+  return isKattiPageUrl(url) ? tab : null;
+}
+
+function normalizeLinkUrl(raw) {
+  let text = String(raw || '').trim();
+  if (!text) return null;
+  if (!/^https?:\/\//i.test(text)) text = 'https://' + text;
+  try {
+    const u = new URL(text);
+    if (!/^https?:$/.test(u.protocol)) return null;
+    if (!u.hostname.includes('.') && u.hostname !== 'localhost') return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+function sanitizePatch(patch) {
+  const out = {};
+  if (!patch || typeof patch !== 'object') return out;
+  if (typeof patch.name === 'string') out.name = patch.name.trim().slice(0, 40);
+  if (typeof patch.searchEngine === 'string' && search.isEngine(patch.searchEngine)) out.searchEngine = patch.searchEngine;
+  if (typeof patch.adblock === 'boolean') out.adblock = patch.adblock;
+  if (typeof patch.restoreSession === 'boolean') out.restoreSession = patch.restoreSession;
+  if (typeof patch.sidebarUrl === 'string') {
+    const u = normalizeLinkUrl(patch.sidebarUrl);
+    if (u && u.startsWith('https://')) out.sidebarUrl = u.slice(0, 500);
+  }
+  if (Number.isFinite(patch.sidebarWidth)) out.sidebarWidth = Math.max(300, Math.min(900, Math.round(patch.sidebarWidth)));
+  if (Array.isArray(patch.quickLinks)) {
+    out.quickLinks = patch.quickLinks
+      .map((l) => {
+        const url = l && normalizeLinkUrl(l.url);
+        if (!url) return null;
+        return { title: String((l && l.title) || '').trim().slice(0, 40) || hostOf(url), url };
+      })
+      .filter(Boolean)
+      .slice(0, 48);
+  }
+  if (patch.permissions && typeof patch.permissions === 'object') {
+    // Seiten dürfen gespeicherte Berechtigungen nur entfernen, nicht neue erfinden.
+    const current = config.get().permissions || {};
+    const next = {};
+    for (const [origin, perms] of Object.entries(patch.permissions)) {
+      if (!current[origin] || !perms || typeof perms !== 'object') continue;
+      const kept = {};
+      for (const [perm, value] of Object.entries(perms)) if (current[origin][perm] === value) kept[perm] = value;
+      if (Object.keys(kept).length) next[origin] = kept;
+    }
+    out.permissions = next;
+  }
+  return out;
+}
+
+function pageConfig() {
+  const c = config.get();
+  return {
+    name: c.name,
+    searchEngine: c.searchEngine,
+    adblock: c.adblock,
+    restoreSession: c.restoreSession,
+    sidebarUrl: c.sidebarUrl,
+    sidebarWidth: c.sidebarWidth,
+    quickLinks: c.quickLinks,
+    permissions: c.permissions,
+    engines: search.publicEngines(),
+    adblockStatus: adblock.status(),
+    needsRestart: c.adblock !== adblock.status().enabled,
+    update: updater.status(),
+    widevine: { ...widevine },
+    platform: process.platform,
+    versions: { katti: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome }
+  };
+}
+
+function broadcastConfig() {
+  const cfg = pageConfig();
+  for (const t of tabs.values()) {
+    if (alive(t) && isKattiPageUrl(t.wc.getURL())) t.wc.send('page:config', cfg);
+  }
+}
+
+function registerIpc() {
+  const onUI = (channel, handler) => ipcMain.on(channel, (e, ...args) => { if (fromUI(e)) handler(...args); });
+
+  onUI('ui:ready', () => scheduleState());
+  onUI('ui:height', (h) => {
+    const next = Math.max(TABSTRIP_HEIGHT, Math.min(320, Math.round(Number(h) || 0)));
+    if (next !== uiHeight) { uiHeight = next; layout(); }
+  });
+  onUI('ui:navigate', (text) => {
+    const url = search.resolveInput(text, config.get().searchEngine);
+    loadInTab(active(), url);
+  });
+  onUI('ui:switch-engine', (engineId, query) => {
+    if (search.isEngine(engineId) && query) loadInTab(active(), search.searchUrl(engineId, query));
+  });
+  onUI('ui:new-tab', () => createTab(NEWTAB));
+  onUI('ui:close-tab', (id) => closeTab(id));
+  onUI('ui:activate', (id) => activateTab(id));
+  onUI('ui:tab-menu', (id) => showTabMenu(id));
+  onUI('ui:mute', (id) => {
+    const t = tabs.get(id);
+    if (alive(t)) { t.wc.setAudioMuted(!t.wc.isAudioMuted()); scheduleState(); }
+  });
+  onUI('ui:back', () => goBack(active()));
+  onUI('ui:forward', () => goForward(active()));
+  onUI('ui:reload', () => {
+    const t = active();
+    if (t && t.pendingUrl) activateTab(t.id);
+    else if (alive(t)) t.wc.reload();
+  });
+  onUI('ui:stop', () => { const t = active(); if (alive(t)) t.wc.stop(); });
+  onUI('ui:toggle-sidebar', () => toggleSidebar());
+  onUI('ui:adblock-menu', (x, y) => showAdblockMenu(x, y));
+  onUI('ui:star', () => toggleStar());
+  onUI('ui:menu', (x, y) => showAppMenu(x, y));
+  onUI('ui:zoom-reset', () => zoom(active(), 0));
+  onUI('ui:find', (text, forward, isNew) => {
+    const t = active();
+    if (!alive(t)) return;
+    if (!text) {
+      t.wc.stopFindInPage('clearSelection');
+      sendUI('ui:find-result', { active: 0, total: 0 });
+      return;
+    }
+    t.wc.findInPage(text, { forward: forward !== false, findNext: !!isNew });
+  });
+  onUI('ui:find-stop', () => {
+    const t = active();
+    if (alive(t)) { t.wc.stopFindInPage('clearSelection'); t.wc.focus(); }
+  });
+  onUI('ui:focus-page', () => { const t = active(); if (alive(t)) t.wc.focus(); });
+  onUI('ui:update', () => applyUpdate());
+  onUI('ui:open-download', (id) => {
+    const d = downloads.get(id);
+    if (!d) return;
+    if (d.info.state === 'completed') shell.showItemInFolder(d.file);
+    else if (d.info.state === 'progressing') d.item.cancel();
+  });
+
+  ipcMain.handle('page:get-config', (e) => (pageTab(e) ? pageConfig() : null));
+  ipcMain.handle('page:set-config', (e, patch) => {
+    if (!pageTab(e)) return null;
+    const clean = sanitizePatch(patch);
+    const before = config.get().sidebarUrl;
+    config.set(clean);
+    if (clean.sidebarUrl && clean.sidebarUrl !== before && sidebar) sidebar.webContents.loadURL(clean.sidebarUrl).catch(() => {});
+    if (clean.sidebarWidth) layout();
+    broadcastConfig();
+    scheduleState();
+    return pageConfig();
+  });
+  ipcMain.on('page:navigate', (e, text, engineId) => {
+    const tab = pageTab(e);
+    if (!tab) return;
+    const engine = engineId && search.isEngine(engineId) ? engineId : config.get().searchEngine;
+    loadInTab(tab, search.resolveInput(text, engine));
+  });
+  ipcMain.handle('page:clear-data', async (e) => {
+    if (!pageTab(e)) return false;
+    const ses = session.defaultSession;
+    await ses.clearStorageData();
+    await ses.clearCache();
+    return true;
+  });
+  ipcMain.on('page:restart', (e) => { if (pageTab(e)) restartApp(); });
+  ipcMain.on('page:update-check', (e) => { if (pageTab(e)) updater.check(); });
+  ipcMain.on('page:update-apply', (e) => { if (pageTab(e)) applyUpdate(); });
+}
+
+// ── Start ────────────────────────────────────────────────────
+async function start() {
+  config.load();
+  Menu.setApplicationMenu(buildAppMenu());
+  registerProtocol();
+
+  const ses = session.defaultSession;
+  try { if (!isMac) ses.setSpellCheckerLanguages(['de-DE', 'en-US']); } catch { /* egal */ }
+  permissions.setup(ses, () => win);
+  ses.on('will-download', onDownload);
+  ses.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (details, callback) => {
+    const headers = details.requestHeaders || {};
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'user-agent') headers[key] = HONEST_UA;
+    }
+    callback({ requestHeaders: headers });
+  });
+  registerIpc();
+
+  createWindow();
+  if (config.get().sidebarOpen) { sidebarOpen = true; createSidebar(); }
+
+  // Werbeblocker kurz abwarten, damit schon die ersten Seiten sauber laden.
+  const blockerReady = adblock.init(ses, config.get().adblock, (wcId) => {
+    const t = tabByWcId(wcId);
+    if (t) t.blocked += 1;
+    scheduleState();
+  }).then(scheduleState);
+  // Widevine (Netflix & Co.) wird beim ersten Start im Hintergrund nachgeladen.
+  const widevineReady = initWidevine();
+  await Promise.race([
+    Promise.all([blockerReady, widevineReady]),
+    new Promise((r) => setTimeout(r, 3000))
+  ]);
+  updater.init(() => { scheduleState(); broadcastConfig(); });
+
+  started = true;
+  restoreTabs();
+  layout();
+  scheduleState();
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    for (const u of urlsFromArgs(argv)) createTab(u);
+  });
+
+  app.on('open-url', (e, url) => {
+    e.preventDefault();
+    if (win && started) createTab(url);
+    else pendingUrls.push(url);
+  });
+
+  app.on('web-contents-created', (_e, contents) => {
+    contents.on('will-attach-webview', (ev) => ev.preventDefault());
+    // Google-Anmeldung: auch das JavaScript der Seite sieht die ehrliche Kennung.
+    let honest = false;
+    contents.on('did-start-navigation', (details, legacyUrl, legacyInPlace, legacyMainFrame) => {
+      const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : legacyMainFrame;
+      const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : legacyInPlace;
+      const url = (details && details.url) || legacyUrl || '';
+      if (!isMain || same) return;
+      const wantHonest = GOOGLE_LOGIN_RE.test(url);
+      if (wantHonest !== honest && !contents.isDestroyed()) {
+        honest = wantHonest;
+        contents.setUserAgent(wantHonest ? HONEST_UA : CLEAN_UA);
+      }
+    });
+  });
+
+  app.on('before-quit', () => {
+    saveWindowState();
+    saveSessionNow();
+    config.saveNow();
+  });
+
+  app.on('window-all-closed', () => app.quit());
+
+  app.whenReady().then(start).catch((err) => {
+    console.error('[Katti] Start fehlgeschlagen:', err);
+    app.quit();
+  });
+}

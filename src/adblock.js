@@ -1,0 +1,113 @@
+'use strict';
+// Werbeblocker: nutzt die Ghostery-Adblocker-Bibliothek (EasyList & Co.).
+// Klappt das nicht (z. B. offline beim ersten Start), springt eine kleine eingebaute Liste ein.
+const fs = require('fs');
+const path = require('path');
+const { app, net } = require('electron');
+
+const CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // Filterlisten wöchentlich neu laden
+
+// Notfall-Liste, falls die große Bibliothek nicht startet.
+const BASIC_BLOCKLIST = [
+  'doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'google-analytics.com',
+  'googletagmanager.com', 'googletagservices.com', 'adservice.google.com', 'adnxs.com',
+  'criteo.com', 'criteo.net', 'taboola.com', 'outbrain.com', 'amazon-adsystem.com',
+  'scorecardresearch.com', 'hotjar.com', 'adform.net', 'smartadserver.com', 'rubiconproject.com',
+  'pubmatic.com', 'openx.net', 'casalemedia.com', 'moatads.com', 'adsrvr.org', 'quantserve.com',
+  'yieldlab.net', 'teads.tv', 'ioam.de', 'xiti.com', 'chartbeat.com', 'mgid.com', 'media.net',
+  'bidswitch.net', '3lift.com', 'sharethrough.com', 'indexww.com', 'adition.com', 'adscale.de',
+  'emetriq.de', 'theadex.com', 'yieldlove.com', 'adsafeprotected.com', 'serving-sys.com',
+  'everesttech.net', 'demdex.net', 'omtrdc.net', 'zemanta.com', 'popads.net', 'propellerads.com'
+];
+
+const state = {
+  enabled: false,
+  ready: false,
+  mode: 'aus', // 'ghostery' | 'einfach' | 'aus'
+  total: 0,
+  error: null
+};
+
+let onBlocked = () => {};
+
+function hostBlocked(hostname) {
+  const h = hostname.toLowerCase();
+  return BASIC_BLOCKLIST.some((d) => h === d || h.endsWith('.' + d));
+}
+
+function enableBasic(ses) {
+  ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    if (details.resourceType === 'mainFrame') return callback({});
+    let blocked = false;
+    try { blocked = hostBlocked(new URL(details.url).hostname); } catch { /* ungültige Adresse */ }
+    if (blocked) count(details.webContentsId);
+    callback(blocked ? { cancel: true } : {});
+  });
+  state.mode = 'einfach';
+}
+
+function count(webContentsId) {
+  state.total += 1;
+  try { onBlocked(webContentsId); } catch { /* egal */ }
+}
+
+async function loadGhostery(ses) {
+  let mod;
+  try {
+    mod = require('@ghostery/adblocker-electron');
+  } catch {
+    mod = await import('@ghostery/adblocker-electron');
+  }
+  const ElectronBlocker = mod.ElectronBlocker || (mod.default && mod.default.ElectronBlocker);
+  if (!ElectronBlocker) throw new Error('ElectronBlocker nicht gefunden');
+
+  const cachePath = path.join(app.getPath('userData'), 'werbeblocker-cache.bin');
+  try {
+    const st = fs.statSync(cachePath);
+    if (Date.now() - st.mtimeMs > CACHE_MAX_AGE) fs.unlinkSync(cachePath);
+  } catch { /* noch kein Cache */ }
+
+  const fetchFn = (url, opts) => net.fetch(url, opts);
+  const blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchFn, {
+    path: cachePath,
+    read: fs.promises.readFile,
+    write: fs.promises.writeFile
+  });
+  blocker.enableBlockingInSession(ses);
+  const handler = (request) => count(request && typeof request.tabId === 'number' ? request.tabId : undefined);
+  blocker.on('request-blocked', handler);
+  blocker.on('request-redirected', handler);
+  state.mode = 'ghostery';
+}
+
+async function init(ses, enabled, blockedCallback) {
+  onBlocked = blockedCallback || onBlocked;
+  state.enabled = !!enabled;
+  if (!state.enabled) {
+    state.mode = 'aus';
+    state.ready = true;
+    return state;
+  }
+  try {
+    try {
+      await loadGhostery(ses);
+    } catch (first) {
+      // Vielleicht ist nur der Zwischenspeicher kaputt: löschen und noch einmal versuchen.
+      try { fs.unlinkSync(path.join(app.getPath('userData'), 'werbeblocker-cache.bin')); } catch { /* egal */ }
+      if (String(first && first.message).includes('nicht gefunden')) throw first;
+      await loadGhostery(ses);
+    }
+  } catch (err) {
+    console.error('[Katti] Ghostery-Werbeblocker nicht verfügbar, nutze einfache Liste:', err);
+    state.error = String(err && err.message ? err.message : err);
+    try { enableBasic(ses); } catch (e2) { state.mode = 'aus'; state.error += ' / ' + e2; }
+  }
+  state.ready = true;
+  return state;
+}
+
+function status() {
+  return { enabled: state.enabled, ready: state.ready, mode: state.mode, total: state.total };
+}
+
+module.exports = { init, status, hostBlocked };

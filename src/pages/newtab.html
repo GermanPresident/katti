@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: https: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Neuer Tab</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="newtab.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="hello">
+      <p id="greeting">Hallo!</p>
+      <p id="date"></p>
+    </header>
+
+    <div class="brand">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <h1>Katti</h1>
+    </div>
+
+    <form id="searchform" class="search" autocomplete="off">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+      <input id="q" type="text" autofocus spellcheck="false" placeholder="Suchen oder Adresse eingeben" aria-label="Suchen">
+      <button class="go" type="submit" title="Suchen (Enter)" aria-label="Suchen">
+        <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>
+
+    <div id="engines" class="engines" role="radiogroup" aria-label="Suchmaschine"></div>
+    <p id="engineinfo" class="engine-info"></p>
+
+    <section class="links" aria-label="Schnellzugriffe">
+      <div id="tiles" class="tiles"></div>
+    </section>
+
+    <form id="addform" class="addform" hidden>
+      <h2>Schnellzugriff hinzufügen</h2>
+      <label>Name<input id="addtitle" class="field" type="text" maxlength="40" placeholder="z. B. Drachenwerkstatt"></label>
+      <label>Adresse<input id="addurl" class="field" type="text" placeholder="z. B. drachen-werkstatt.de"></label>
+      <p id="adderror" class="error" hidden>Das sieht nicht nach einer Web-Adresse aus.</p>
+      <div class="row">
+        <button type="button" id="addcancel" class="btn">Abbrechen</button>
+        <button type="submit" class="btn primary">Speichern</button>
+      </div>
+    </form>
+
+    <footer class="hint">
+      <span>Kürzel: <kbd>!b</kbd> Brave · <kbd>!s</kbd> Startpage · <kbd>!m</kbd> Mojeek · <kbd>!yt</kbd> YouTube · <kbd>!w</kbd> Wikipedia · <kbd>!maps</kbd> Karte</span>
+      <span><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>K</kbd> öffnet Claude · <a href="katti://einstellungen/">Einstellungen</a></span>
+    </footer>
+  </main>
+  <script src="newtab.js"></script>
+</body>
+</html>

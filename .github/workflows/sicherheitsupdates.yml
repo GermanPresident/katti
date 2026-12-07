@@ -1,0 +1,52 @@
+# Schaut jede Woche, ob es eine neue castLabs-Electron-Version (Chromium mit Sicherheits-Updates) gibt.
+# Wenn ja: Version eintragen, neu bauen, veröffentlichen – die installierten Katti-Apps holen sich das Update.
+name: Sicherheitsupdates
+
+on:
+  schedule:
+    - cron: '23 3 * * 1'   # montags, 04:23 Uhr deutscher Winterzeit
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: Neue Version suchen
+    runs-on: ubuntu-latest
+    outputs:
+      update: ${{ steps.check.outputs.update }}
+      tag: ${{ steps.commit.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: castLabs-Electron prüfen
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/neue-electron-version.js
+
+      - name: Version eintragen
+        id: commit
+        if: steps.check.outputs.update == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Sicherheitsupdate: castLabs-Electron ${{ steps.check.outputs.electron }}"
+          TAG="v${{ steps.check.outputs.version }}"
+          git tag "$TAG"
+          git push origin HEAD "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Neu bauen
+    needs: check
+    if: needs.check.outputs.update == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.check.outputs.tag }}
+    secrets: inherit

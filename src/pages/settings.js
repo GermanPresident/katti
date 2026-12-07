@@ -1,0 +1,255 @@
+'use strict';
+(() => {
+  const katti = window.katti;
+  const $ = (sel) => document.querySelector(sel);
+  let cfg = null;
+
+  const PRESETS = [
+    { name: 'Claude', url: 'https://claude.ai/new' },
+    { name: 'ChatGPT', url: 'https://chatgpt.com/' },
+    { name: 'Gemini', url: 'https://gemini.google.com/app' },
+    { name: 'Perplexity', url: 'https://www.perplexity.ai/' }
+  ];
+
+  const PERM_NAMES = {
+    media: 'Mikrofon/Kamera',
+    geolocation: 'Standort',
+    notifications: 'Benachrichtigungen',
+    'clipboard-read': 'Zwischenablage lesen',
+    'display-capture': 'Bildschirm aufnehmen',
+    openExternal: 'Programme öffnen',
+    midi: 'MIDI',
+    midiSysex: 'MIDI-Steuerung',
+    'idle-detection': 'Anwesenheit',
+    hid: 'Eingabegeräte',
+    serial: 'Serielle Geräte',
+    usb: 'USB-Geräte',
+    fileSystem: 'Dateien',
+    'speaker-selection': 'Lautsprecher'
+  };
+
+  async function save(patch) {
+    const next = await katti.setConfig(patch);
+    if (next) { cfg = next; render(); }
+  }
+
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v);
+    }
+    for (const c of children) if (c != null) node.append(c);
+    return node;
+  }
+
+  function hostOf(url) {
+    try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
+  }
+
+  // ── Bereiche ─────────────────────────────────
+  function renderEngines() {
+    const box = $('#engines');
+    box.innerHTML = '';
+    for (const eng of cfg.engines.filter((e) => e.webSearch)) {
+      const active = eng.id === cfg.searchEngine;
+      const radio = el('input', { type: 'radio', name: 'engine', value: eng.id });
+      radio.checked = active;
+      radio.addEventListener('change', () => save({ searchEngine: eng.id }));
+      box.append(el('label', { class: 'engine' + (active ? ' active' : '') }, radio,
+        el('div', {}, el('b', { text: eng.name }), el('span', { text: eng.info }))));
+    }
+    const bangs = $('#bangs');
+    bangs.innerHTML = '';
+    for (const eng of cfg.engines) {
+      bangs.append(el('span', { class: 'bang' }, el('kbd', { text: '!' + eng.bangs[0] }), eng.name));
+    }
+  }
+
+  function renderAdblock() {
+    $('#adblock').checked = !!cfg.adblock;
+    const st = cfg.adblockStatus || {};
+    let text = 'Aus';
+    if (st.enabled) {
+      text = st.mode === 'ghostery' ? 'Läuft mit vollen Filterlisten'
+        : st.mode === 'einfach' ? 'Läuft mit der eingebauten Basisliste (Filterlisten nicht erreichbar)'
+          : 'Startet …';
+      text += ` · ${st.total || 0} Anfragen seit dem Start blockiert`;
+    }
+    $('#adstatus').textContent = text;
+    $('#restartbanner').hidden = !cfg.needsRestart;
+  }
+
+  function renderSidebar() {
+    const input = $('#sidebarurl');
+    if (document.activeElement !== input) input.value = cfg.sidebarUrl || '';
+    const box = $('#presets');
+    box.innerHTML = '';
+    for (const p of PRESETS) {
+      const active = hostOf(cfg.sidebarUrl) === hostOf(p.url);
+      box.append(el('button', {
+        class: 'chip' + (active ? ' active' : ''), type: 'button', text: p.name,
+        onclick: () => save({ sidebarUrl: p.url })
+      }));
+    }
+    const range = $('#sidebarwidth');
+    if (document.activeElement !== range) range.value = cfg.sidebarWidth || 420;
+    $('#widthlabel').textContent = `${range.value} Pixel`;
+  }
+
+  function renderLinks() {
+    const list = $('#links');
+    list.innerHTML = '';
+    if (!cfg.quickLinks.length) {
+      list.append(el('li', { class: 'empty', text: 'Noch keine Schnellzugriffe.' }));
+      return;
+    }
+    cfg.quickLinks.forEach((link, i) => {
+      const move = (delta) => {
+        const links = cfg.quickLinks.slice();
+        const [item] = links.splice(i, 1);
+        links.splice(i + delta, 0, item);
+        save({ quickLinks: links });
+      };
+      const up = el('button', { class: 'iconbtn', title: 'Nach oben', text: '↑', onclick: () => move(-1) });
+      const down = el('button', { class: 'iconbtn', title: 'Nach unten', text: '↓', onclick: () => move(1) });
+      up.disabled = i === 0;
+      down.disabled = i === cfg.quickLinks.length - 1;
+      const img = el('img', { alt: '', src: `https://icons.duckduckgo.com/ip3/${encodeURIComponent(hostOf(link.url))}.ico` });
+      img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
+      list.append(el('li', {},
+        img,
+        el('div', { class: 'grow' }, el('b', { text: link.title }), el('span', { text: link.url })),
+        up, down,
+        el('button', {
+          class: 'iconbtn del', title: 'Entfernen', text: '×',
+          onclick: () => save({ quickLinks: cfg.quickLinks.filter((_, j) => j !== i) })
+        })
+      ));
+    });
+  }
+
+  function renderPerms() {
+    const list = $('#perms');
+    list.innerHTML = '';
+    const entries = [];
+    for (const [origin, perms] of Object.entries(cfg.permissions || {})) {
+      for (const [perm, allowed] of Object.entries(perms)) entries.push({ origin, perm, allowed });
+    }
+    if (!entries.length) {
+      list.append(el('li', { class: 'empty', text: 'Noch nichts gespeichert.' }));
+      return;
+    }
+    for (const { origin, perm, allowed } of entries) {
+      list.append(el('li', {},
+        el('div', { class: 'grow' }, el('b', { text: hostOf(origin) }), el('span', { text: PERM_NAMES[perm] || perm })),
+        el('span', { class: 'tag ' + (allowed ? 'yes' : 'no'), text: allowed ? 'Erlaubt' : 'Blockiert' }),
+        el('button', {
+          class: 'iconbtn del', title: 'Vergessen', text: '×',
+          onclick: () => {
+            const next = JSON.parse(JSON.stringify(cfg.permissions));
+            delete next[origin][perm];
+            if (!Object.keys(next[origin]).length) delete next[origin];
+            save({ permissions: next });
+          }
+        })
+      ));
+    }
+  }
+
+  function renderUpdates() {
+    const u = cfg.update || {};
+    $('#curversion').textContent = (cfg.versions && cfg.versions.katti) || '';
+    const texts = {
+      aktuell: 'Du hast die neueste Version.',
+      sucht: 'Suche nach Updates …',
+      laedt: `Update ${u.version || ''} wird geladen … ${u.percent || 0} %`,
+      bereit: `Version ${u.version || ''} ist bereit. Wird beim Beenden installiert.`,
+      verfuegbar: `Version ${u.version || ''} ist da – auf dem Mac bitte kurz von Hand installieren.`,
+      fehler: 'Update-Prüfung fehlgeschlagen' + (u.error ? `: ${u.error}` : '.'),
+      entwicklung: 'Testmodus – automatische Updates gibt es nur in der installierten App.',
+      'ohne-quelle': 'Selbst gebaut – automatische Updates gibt es, wenn Katti über GitHub gebaut wird.',
+      aus: ''
+    };
+    $('#updstatus').textContent = texts[u.state] || '';
+    $('#updapply').hidden = !(u.state === 'bereit' || u.state === 'verfuegbar');
+    $('#updapply').textContent = u.state === 'verfuegbar' ? 'Herunterladen' : 'Jetzt neu starten';
+    $('#updcheck').disabled = !(u.state === 'aktuell' || u.state === 'fehler');
+
+    const w = cfg.widevine || {};
+    const wv = {
+      bereit: 'Bereit' + (w.version ? ` (Version ${w.version})` : ''),
+      laedt: 'Wird beim ersten Start geladen …',
+      fehler: 'Konnte nicht geladen werden' + (w.error ? `: ${w.error}` : ''),
+      fehlt: 'Nicht enthalten – diese Katti-Version läuft ohne castLabs-Electron.'
+    };
+    $('#wvstatus').textContent = wv[w.state] || '';
+  }
+
+  function renderAbout() {
+    const v = cfg.versions || {};
+    $('#about').textContent = `Katti ${v.katti || ''} · Chromium ${v.chrome || ''} · Electron ${v.electron || ''}`;
+  }
+
+  function applyPlatform() {
+    if (cfg.platform !== 'darwin') return;
+    for (const k of document.querySelectorAll('kbd')) {
+      if (k.textContent === 'Strg') k.textContent = '⌘';
+      if (k.textContent === 'Umschalt') k.textContent = '⇧';
+    }
+    $('#backkey').innerHTML = '<kbd>⌘</kbd>+<kbd>[</kbd>';
+  }
+
+  function render() {
+    const name = $('#name');
+    if (document.activeElement !== name) name.value = cfg.name || '';
+    $('#restore').checked = !!cfg.restoreSession;
+    renderEngines();
+    renderAdblock();
+    renderSidebar();
+    renderLinks();
+    renderPerms();
+    renderUpdates();
+    renderAbout();
+  }
+
+  // ── Eingaben ─────────────────────────────────
+  $('#name').addEventListener('change', (e) => save({ name: e.target.value }));
+  $('#adblock').addEventListener('change', (e) => save({ adblock: e.target.checked }));
+  $('#restore').addEventListener('change', (e) => save({ restoreSession: e.target.checked }));
+  $('#sidebarurl').addEventListener('change', async (e) => {
+    await save({ sidebarUrl: e.target.value });
+    e.target.value = cfg.sidebarUrl || '';
+  });
+  $('#sidebarwidth').addEventListener('input', (e) => { $('#widthlabel').textContent = `${e.target.value} Pixel`; });
+  $('#sidebarwidth').addEventListener('change', (e) => save({ sidebarWidth: Number(e.target.value) }));
+  $('#restart').addEventListener('click', () => katti.restart());
+  $('#updcheck').addEventListener('click', () => katti.checkUpdates());
+  $('#updapply').addEventListener('click', () => katti.applyUpdate());
+
+  $('#clear').addEventListener('click', () => {
+    $('#clear').hidden = true;
+    $('#clearconfirm').hidden = false;
+    setTimeout(() => { $('#clear').hidden = false; $('#clearconfirm').hidden = true; }, 6000);
+  });
+  $('#clearconfirm').addEventListener('click', async () => {
+    $('#clearconfirm').disabled = true;
+    await katti.clearData();
+    $('#clearconfirm').disabled = false;
+    $('#clearconfirm').hidden = true;
+    $('#clear').hidden = false;
+    $('#cleared').hidden = false;
+  });
+
+  async function init() {
+    if (!katti) return;
+    cfg = await katti.getConfig();
+    if (!cfg) return;
+    applyPlatform();
+    render();
+    katti.onConfig((next) => { cfg = next; render(); });
+  }
+  init();
+})();

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: https: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Einstellungen</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <div>
+        <h1>Einstellungen</h1>
+        <p class="sub">Alles wird sofort gespeichert.</p>
+      </div>
+    </header>
+
+    <div id="restartbanner" class="banner" hidden>
+      <span>Damit die Änderung am Werbeblocker greift, muss Katti einmal neu starten. Deine Tabs bleiben offen.</span>
+      <button id="restart" class="btn primary small">Jetzt neu starten</button>
+    </div>
+
+    <section class="card">
+      <h2>Über dich</h2>
+      <label class="line">
+        <span class="label">Dein Name <small>für die Begrüßung auf der Startseite</small></span>
+        <input id="name" class="field narrow" type="text" maxlength="40" placeholder="Name">
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Suche</h2>
+      <p class="text">Was du in die Adressleiste tippst, landet direkt bei dieser Suchmaschine. Auf Ergebnisseiten zeigt Katti eine Leiste, mit der du dieselbe Suche mit einem Klick woanders wiederholst.</p>
+      <div id="engines" class="engine-list" role="radiogroup" aria-label="Standard-Suchmaschine"></div>
+      <details class="explain">
+        <summary>Warum baut Katti keine ganz eigene Suchmaschine?</summary>
+        <p>Eine Suchmaschine braucht einen eigenen Index, also eine Kopie von Milliarden Webseiten, die ständig aktualisiert wird. Das schaffen nur sehr wenige Firmen. Katti nutzt deshalb das Beste, was es gibt: <b>Google pur</b> für Googles Trefferqualität ohne KI-Kästen und Werbe-Module, und <b>Brave</b> sowie <b>Mojeek</b>, die eigene, von Google unabhängige Indizes haben. So siehst du schnell, was Google anders sortiert.</p>
+      </details>
+      <h3>Kürzel für die Adressleiste</h3>
+      <div id="bangs" class="bangs"></div>
+    </section>
+
+    <section class="card">
+      <h2>Werbeblocker</h2>
+      <div class="line">
+        <span class="label">Werbung und Tracker blockieren <small id="adstatus"></small></span>
+        <label class="switch"><input id="adblock" type="checkbox"><span></span></label>
+      </div>
+      <p class="text small">Nutzt die Filterlisten von EasyList &amp; Co. über den Ghostery-Adblocker. Falls eine Seite nicht richtig funktioniert, kannst du den Blocker über das Schild-Symbol kurz ausschalten.</p>
+    </section>
+
+    <section class="card">
+      <h2>Tabs</h2>
+      <div class="line">
+        <span class="label">Offene Tabs beim Start wiederherstellen</span>
+        <label class="switch"><input id="restore" type="checkbox"><span></span></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>KI-Seitenleiste</h2>
+      <p class="text">Öffnet sich rechts neben der Webseite, mit dem Knopf „Claude“ oder <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>K</kbd>.</p>
+      <label class="line">
+        <span class="label">Adresse</span>
+        <input id="sidebarurl" class="field" type="text" spellcheck="false">
+      </label>
+      <div id="presets" class="presets"></div>
+      <label class="line">
+        <span class="label">Breite <small id="widthlabel"></small></span>
+        <input id="sidebarwidth" type="range" min="300" max="900" step="10">
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Schnellzugriffe</h2>
+      <p class="text small">Neue fügst du auf der Startseite hinzu oder mit dem Stern in der Adressleiste (<kbd>Strg</kbd>+<kbd>D</kbd>).</p>
+      <ul id="links" class="list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Berechtigungen</h2>
+      <p class="text small">Seiten, denen du Mikrofon, Kamera, Standort oder Ähnliches erlaubt oder verboten hast.</p>
+      <ul id="perms" class="list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Browserdaten</h2>
+      <div class="line">
+        <span class="label">Cookies, Anmeldungen und Zwischenspeicher löschen <small>Du wirst überall abgemeldet, auch bei Claude.</small></span>
+        <span class="actions">
+          <button id="clear" class="btn danger">Löschen …</button>
+          <button id="clearconfirm" class="btn primary" hidden>Wirklich löschen</button>
+        </span>
+      </div>
+      <p id="cleared" class="text small ok" hidden>Erledigt – alles gelöscht.</p>
+    </section>
+
+    <section class="card">
+      <h2>Updates</h2>
+      <div class="line">
+        <span class="label"><span>Katti <span id="curversion"></span></span><small id="updstatus"></small></span>
+        <span class="actions">
+          <button id="updcheck" class="btn small">Nach Updates suchen</button>
+          <button id="updapply" class="btn primary small" hidden>Jetzt aktualisieren</button>
+        </span>
+      </div>
+      <p class="text small">Neue Versionen mit den Sicherheits-Updates von Chromium kommen automatisch, wenn Katti über GitHub gebaut wird (siehe Anleitung).</p>
+    </section>
+
+    <section class="card">
+      <h2>Netflix &amp; Co.</h2>
+      <div class="line">
+        <span class="label">Kopierschutz-Modul (Widevine) <small id="wvstatus"></small></span>
+      </div>
+      <p class="text small">Streamingdienste wie Netflix brauchen zusätzlich eine kostenlose Signatur von castLabs, die beim Bauen eingetragen wird. Wie das geht, steht in der Anleitung unter „Netflix“.</p>
+    </section>
+
+    <section class="card">
+      <h2>Tastenkürzel</h2>
+      <dl class="keys">
+        <dt><kbd>Strg</kbd>+<kbd>T</kbd></dt><dd>Neuer Tab</dd>
+        <dt><kbd>Strg</kbd>+<kbd>W</kbd></dt><dd>Tab schließen</dd>
+        <dt><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>T</kbd></dt><dd>Geschlossenen Tab zurückholen</dd>
+        <dt><kbd>Strg</kbd>+<kbd>L</kbd></dt><dd>In die Adressleiste</dd>
+        <dt><kbd>Strg</kbd>+<kbd>F</kbd></dt><dd>Auf der Seite suchen</dd>
+        <dt><kbd>Strg</kbd>+<kbd>D</kbd></dt><dd>Seite zu Schnellzugriffen</dd>
+        <dt><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>K</kbd></dt><dd>Claude-Seitenleiste</dd>
+        <dt><kbd>Strg</kbd>+<kbd>Tab</kbd></dt><dd>Nächster Tab</dd>
+        <dt><kbd>Strg</kbd>+<kbd>1</kbd> … <kbd>9</kbd></dt><dd>Zu Tab springen</dd>
+        <dt><kbd>Strg</kbd>+<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd></dt><dd>Zoom</dd>
+        <dt id="backkey"><kbd>Alt</kbd>+<kbd>←</kbd></dt><dd>Zurück</dd>
+      </dl>
+    </section>
+
+    <footer class="about" id="about"></footer>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

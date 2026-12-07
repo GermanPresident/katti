@@ -1,0 +1,87 @@
+/* Gemeinsames Aussehen der Katti-Seiten */
+:root {
+  --page: #121216;
+  --card: #1b1b23;
+  --card-2: #22222c;
+  --line: #2c2c38;
+  --text: #ece8e1;
+  --muted: #8e8a99;
+  --accent: #ff9a3c;
+  --accent-2: #ffbe6b;
+  --accent-soft: rgba(255, 154, 60, 0.14);
+  --danger: #ff7a7a;
+  --radius: 14px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--page);
+  color: var(--text);
+  font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--accent-2); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+button, input, select { font: inherit; color: inherit; }
+
+.btn {
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card-2);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.btn:hover { background: #2a2a35; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #1a1208; font-weight: 600; }
+.btn.primary:hover { background: var(--accent-2); }
+.btn.danger { color: var(--danger); }
+.btn.small { height: 30px; padding: 0 11px; border-radius: 8px; font-size: 13px; }
+
+.field {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  outline: none;
+  background: var(--page);
+  color: var(--text);
+}
+.field:focus { border-color: rgba(255, 154, 60, 0.7); box-shadow: 0 0 0 3px rgba(255, 154, 60, 0.14); }
+
+.chip {
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+.chip:hover { background: rgba(255, 255, 255, 0.06); }
+.chip.active { background: var(--accent-soft); border-color: rgba(255, 154, 60, 0.6); color: var(--accent-2); }
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--text);
+  font: 12px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

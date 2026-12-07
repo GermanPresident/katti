@@ -1,0 +1,94 @@
+# 🐱 Katti – dein eigener Browser
+
+Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube steckt Chromium wie in Edge, Opera und Chrome, genauer: die Fassung von castLabs mit eingebautem Kopierschutz-Modul (für Netflix & Co.). Alles drumherum ist neu: Design, Startseite, Suche, Werbeblocker und KI-Seitenleiste.
+
+## Was Katti kann
+
+- **Suchen direkt in der Adressleiste**, ohne Umweg über die Google-Seite.
+- **Katti-Suche:** Standard ist **Google pur**, also Google-Treffer ohne KI-Übersicht, Shopping- und Video-Kästen. Auf jeder Ergebnisseite wiederholst du dieselbe Suche mit einem Klick bei **Brave** oder **Mojeek** (beide mit eigenem, von Google unabhängigem Index).
+- **Kürzel:** `!b` Brave · `!s` Startpage · `!m` Mojeek · `!d` DuckDuckGo · `!yt` YouTube · `!w` Wikipedia · `!maps` Karte · `!gg` normales Google.
+- **Werbeblocker** (EasyList-Filter über den Ghostery-Adblocker) mit Zähler im Schild.
+- **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
+- **Startseite** mit Begrüßung, Suche und Schnellzugriffen (Stern in der Adressleiste = `Strg+D`).
+- **Netflix & Co.** mit castLabs-Signatur (siehe unten).
+- **Automatische Updates**, wenn Katti über GitHub gebaut wird (siehe unten).
+- Dunkles Katzen-Design, Tabs wie in Chrome, Suche auf der Seite, Zoom, Downloads, Rechtschreibprüfung.
+- Mikrofon, Kamera und Standort gibt es nur, wenn du zustimmst.
+
+---
+
+## Weg A (empfohlen): Fertige App über GitHub
+
+GitHub baut Katti kostenlos in der Cloud für Windows und Mac. Du lädst nur noch den Installer herunter: Doppelklick, und Katti liegt auf dem Desktop. Jede Woche schaut GitHub nach neuen Sicherheits-Updates für Chromium, baut Katti neu, und deine installierte App aktualisiert sich selbst.
+
+**Einmalig einrichten (ca. 10 Minuten):**
+
+1. Kostenloses Konto auf <https://github.com> anlegen (falls noch keins).
+2. Neues Repository anlegen: Name `katti`, Sichtbarkeit **Public**. Das ist nötig, damit die App ihre Updates ohne Passwort findet, und GitHub baut öffentliche Projekte kostenlos.
+3. Den Inhalt dieses Ordners hochladen (alles, auch den Ordner `.github`). Oder: GitHub in Claude verbinden, dann lädt Claude das für dich hoch.
+4. Optional für Netflix: siehe unten, „Netflix“.
+5. Auf GitHub unter **Actions → Katti bauen → Run workflow** den ersten Bau starten (dauert ca. 15 Minuten).
+6. Unter **Releases** liegt dann `Katti-Setup-….exe` (Windows) bzw. `Katti-…-arm64.dmg` (Mac mit Apple-Chip) / `Katti-…-x64.dmg` (Intel-Mac).
+
+**Windows:** Beim ersten Öffnen kann Windows warnen („Der Computer wurde durch Windows geschützt“), weil Katti kein gekauftes Zertifikat hat. Klick auf **Weitere Informationen → Trotzdem ausführen**.
+**Mac:** Beim ersten Öffnen Rechtsklick auf Katti → **Öffnen**.
+
+## Weg B: Selbst am eigenen Computer bauen
+
+Braucht einmalig **Node.js** (<https://nodejs.org>, Version „LTS“).
+
+- **Windows:** `Katti-testen-Windows.bat` doppelklicken zum Ausprobieren. `Katti-bauen-Windows.bat` baut den Installer (`dist\Katti-Setup-….exe`) mit Desktop-Symbol.
+- **Mac:** Rechtsklick auf `Katti-testen-Mac.command` bzw. `Katti-bauen-Mac.command` → **Öffnen**.
+
+Selbst gebaute Versionen aktualisieren sich nicht automatisch. Hier also alle 4–6 Wochen neu bauen.
+
+---
+
+## Netflix
+
+Netflix, Disney+, Amazon Prime & Co. schützen ihre Videos mit dem Kopierschutz **Widevine** von Google. Katti nutzt deshalb die Electron-Fassung von **castLabs**, einem offiziellen Widevine-Partner. Damit Netflix Katti vertraut, braucht jeder Bau zusätzlich eine **VMP-Signatur**. Die gibt castLabs kostenlos, aber nur mit eigenem Konto.
+
+1. `Netflix-einrichten-Windows.bat` doppelklicken (Mac: Rechtsklick auf `Netflix-einrichten-Mac.command` → Öffnen). Das Skript installiert bei Bedarf das castLabs-Werkzeug (braucht Python von <https://www.python.org>) und legt dein kostenloses Konto an. Du bekommst einen Bestätigungscode per E-Mail.
+2. **Weg A (GitHub):** Im Repository unter **Settings → Secrets and variables → Actions** zwei Secrets anlegen: `EVS_ACCOUNT_NAME` (dein castLabs-Kontoname) und `EVS_PASSWD` (dein Passwort).
+   **Weg B (eigener PC):** Nichts weiter, beim nächsten Bau wird automatisch signiert.
+
+Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern dieser Art gibt es meist nur geringere Auflösung (oft SD bis 720p), Full HD und 4K bleiben Chrome, Edge und den offiziellen Apps vorbehalten.
+
+## Updates und Sicherheit
+
+- **Weg A:** Montags früh prüft GitHub, ob castLabs eine neue Fassung mit Chromium-Sicherheits-Updates veröffentlicht hat. Wenn ja, wird Katti automatisch neu gebaut. Unter **Windows** lädt Katti das Update im Hintergrund und installiert es beim Beenden. Oben erscheint dazu „Update bereit – neu starten“. Auf dem **Mac** zeigt Katti einen Hinweis mit Download-Knopf, denn ganz automatisch geht das bei Apple nur mit einem kostenpflichtigen Entwickler-Zertifikat.
+- castLabs veröffentlicht etwa einmal im Monat neue Fassungen, meist ein bis zwei Versionen hinter Chrome.
+- Die Werbefilter aktualisieren sich wöchentlich von selbst.
+
+## Tastenkürzel
+
+| Kürzel (Mac: ⌘ statt Strg) | Funktion |
+|---|---|
+| `Strg+T` / `Strg+W` | Neuer Tab / Tab schließen |
+| `Strg+Umschalt+T` | Geschlossenen Tab zurückholen |
+| `Strg+L` oder `F6` | In die Adressleiste |
+| `Strg+F` | Auf der Seite suchen |
+| `Strg+D` | Seite zu Schnellzugriffen |
+| `Strg+Umschalt+K` | Claude-Seitenleiste |
+| `Strg+Tab` / `Strg+1…9` | Tabs wechseln |
+| `Strg + / − / 0` | Zoom |
+| `Alt+←` / `Alt+→` (Mac: `⌘[` / `⌘]`) | Zurück / Vorwärts |
+| `F5`, `F11`, `F12` | Neu laden, Vollbild, Entwicklertools |
+
+## Was Katti (noch) nicht kann
+
+- **Keine Erweiterungen** aus dem Chrome Web Store, **kein Passwort-Speicher**, **kein Sync**.
+- **Google-Anmeldung:** Katti meldet sich bei Google ehrlich mit seinem Namen. So verlangt es Google von Browsern, und das klappt mit aktuellem Electron in der Regel. Ob Google die Anmeldung zulässt, entscheidet am Ende aber Google.
+- **YouTube-Werbung** wird nur teilweise erwischt.
+- **Kein Standardbrowser:** Links aus anderen Programmen öffnen sich weiter im bisherigen Browser.
+
+## Wo liegt was?
+
+- `src/main.js`: das Herz (Fenster, Tabs, Menüs, Kürzel)
+- `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/updater.js`: Updates
+- `src/ui/`: die Leiste oben · `src/pages/`: Startseite, Einstellungen, Fehlerseite
+- `build/`: App-Symbole und die castLabs-Signatur-Schritte
+- `.github/workflows/`: automatischer Bau und wöchentliche Sicherheitsupdates
+- Deine Einstellungen: `katti-einstellungen.json` (Windows: `%APPDATA%\Katti`, Mac: `~/Library/Application Support/Katti`)
+
+Viel Spaß beim Surfen! 🐾

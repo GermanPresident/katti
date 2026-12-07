@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Seite nicht erreichbar</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <style>
+    body { display: grid; place-items: center; min-height: 100vh; }
+    .box { max-width: 520px; padding: 24px; text-align: center; }
+    .cat { width: 96px; height: 96px; opacity: 0.85; filter: grayscale(0.35); transform: rotate(-8deg); }
+    h1 { margin: 18px 0 8px; font-size: 26px; letter-spacing: -0.3px; }
+    p { margin: 0 0 6px; color: var(--muted); }
+    .url { margin: 14px 0 0; padding: 8px 12px; border-radius: 9px; background: var(--card); color: var(--text); font: 13px/1.4 ui-monospace, Consolas, monospace; word-break: break-all; }
+    .code { font-size: 12px; margin-top: 10px; }
+    .row { display: flex; justify-content: center; gap: 10px; margin-top: 22px; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <img src="katti://assets/logo.svg" alt="" class="cat">
+    <h1 id="title">Hier ist nichts zu holen</h1>
+    <p id="desc">Die Seite konnte nicht geladen werden.</p>
+    <div id="url" class="url" hidden></div>
+    <p id="code" class="code"></p>
+    <div class="row">
+      <button id="retry" class="btn primary">Nochmal versuchen</button>
+      <button id="home" class="btn">Zur Startseite</button>
+    </div>
+  </div>
+  <script src="error.js"></script>
+</body>
+</html>

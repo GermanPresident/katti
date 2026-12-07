@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: https: http: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Katti</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <div id="chrome">
+    <div id="tabstrip">
+      <div id="tabs" role="tablist"></div>
+      <button id="newtab" class="icon-btn small" title="Neuer Tab (Strg+T)"></button>
+      <div class="drag-fill"></div>
+    </div>
+
+    <div id="navbar">
+      <button id="back" class="icon-btn" title="Zurück (Alt+←)"></button>
+      <button id="forward" class="icon-btn" title="Vorwärts (Alt+→)"></button>
+      <button id="reload" class="icon-btn" title="Neu laden (F5)"></button>
+
+      <form id="addressform" autocomplete="off">
+        <span id="siteicon" aria-hidden="true"></span>
+        <input id="address" type="text" spellcheck="false" placeholder="Suchen oder Adresse eingeben" aria-label="Adressleiste">
+        <button type="button" id="zoom" class="pill" hidden title="Zoom zurücksetzen"></button>
+        <button type="button" id="star" class="icon-btn tiny" title="Zu Schnellzugriffen (Strg+D)"></button>
+      </form>
+
+      <button id="update" class="pill update" hidden></button>
+      <button id="download" class="pill download" hidden></button>
+      <button id="shield" class="icon-btn shield" title="Werbeblocker"><span class="ico"></span><span id="blocked" class="badge"></span></button>
+      <button id="ki" class="ki-btn" title="KI-Seitenleiste (Strg+Umschalt+K)"><span class="ico"></span><span>Claude</span></button>
+      <button id="menu" class="icon-btn" title="Menü"></button>
+    </div>
+
+    <div id="searchbar" hidden>
+      <span id="searchlabel"></span>
+      <div id="enginechips"></div>
+    </div>
+
+    <div id="findbar" hidden>
+      <span class="find-ico" aria-hidden="true"></span>
+      <input id="findinput" type="text" spellcheck="false" placeholder="Auf dieser Seite suchen …" aria-label="Auf Seite suchen">
+      <span id="findcount"></span>
+      <button id="findprev" class="icon-btn small" title="Vorheriger Treffer (Umschalt+Enter)"></button>
+      <button id="findnext" class="icon-btn small" title="Nächster Treffer (Enter)"></button>
+      <button id="findclose" class="icon-btn small" title="Schließen (Esc)"></button>
+    </div>
+
+    <div id="progress"></div>
+  </div>
+  <script src="ui.js"></script>
+</body>
+</html>
