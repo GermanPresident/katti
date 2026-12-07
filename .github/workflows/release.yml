@@ -20,6 +20,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: katti-bauen
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Bauen (${{ matrix.os }})
@@ -66,47 +70,23 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then npx electron-builder --win --publish never; else npx electron-builder --mac --publish never; fi
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: katti-${{ runner.os }}
-          if-no-files-found: error
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
-            dist/*.blockmap
-            dist/latest*.yml
-
-  release:
-    name: Veröffentlichen
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || github.ref }}
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: GitHub-Release anlegen
+      - name: Auf GitHub veröffentlichen
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          shopt -s nullglob
           VERSION=$(node -p "require('./package.json').version")
           TAG="v$VERSION"
-          ls -la dist
+          FILES=(dist/*.exe dist/*.dmg dist/*.zip dist/*.blockmap dist/latest*.yml)
+          printf '%s\n' "${FILES[@]}"
           cat > notes.md <<NOTES
           **Katti $VERSION**
 
           - **Windows:** \`Katti-Setup-$VERSION.exe\` herunterladen und doppelklicken. Danach liegt Katti auf dem Desktop und aktualisiert sich selbst.
           - **Mac:** \`Katti-$VERSION-arm64.dmg\` (Apple-Chip M1/M2/M3/M4) oder \`Katti-$VERSION-x64.dmg\` (ältere Intel-Macs).
           NOTES
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --title "Katti $VERSION" --notes-file notes.md --target "$(git rev-parse HEAD)"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Katti $VERSION" --notes-file notes.md --target "$(git rev-parse HEAD)" || true
           fi
+          gh release upload "$TAG" "${FILES[@]}" --clobber
