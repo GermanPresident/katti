@@ -8,6 +8,7 @@ const DEFAULTS = {
   name: 'Fabian',
   searchEngine: 'google',
   adblock: true,
+  youtubeAdblock: true,
   restoreSession: true,
   sidebarUrl: 'https://claude.ai/new',
   sidebarWidth: 420,

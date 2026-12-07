@@ -8,6 +8,7 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Katti-Suche:** Standard ist **Google pur**, also Google-Treffer ohne KI-Übersicht, Shopping- und Video-Kästen. Auf jeder Ergebnisseite wiederholst du dieselbe Suche mit einem Klick bei **Brave** oder **Mojeek** (beide mit eigenem, von Google unabhängigem Index).
 - **Kürzel:** `!b` Brave · `!s` Startpage · `!m` Mojeek · `!d` DuckDuckGo · `!yt` YouTube · `!w` Wikipedia · `!maps` Karte · `!gg` normales Google.
 - **Werbeblocker** (EasyList-Filter über den Ghostery-Adblocker) mit Zähler im Schild.
+- **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol.
 - **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
 - **Startseite** mit Begrüßung, Suche und Schnellzugriffen (Stern in der Adressleiste = `Strg+D`).
 - **Netflix & Co.** mit castLabs-Signatur (siehe unten).
@@ -79,7 +80,7 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 
 - **Keine Erweiterungen** aus dem Chrome Web Store, **kein Passwort-Speicher**, **kein Sync**.
 - **Google-Anmeldung:** Katti meldet sich bei Google ehrlich mit seinem Namen. So verlangt es Google von Browsern, und das klappt mit aktuellem Electron in der Regel. Ob Google die Anmeldung zulässt, entscheidet am Ende aber Google.
-- **YouTube-Werbung** wird nur teilweise erwischt.
+- **YouTube** ändert seine Werbung ständig. Wenn der Spezialblocker mal nicht greift, kommt die Reparatur als normales Update.
 - **Kein Standardbrowser:** Links aus anderen Programmen öffnen sich weiter im bisherigen Browser.
 
 ## Wo liegt was?

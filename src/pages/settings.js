@@ -70,6 +70,7 @@
 
   function renderAdblock() {
     $('#adblock').checked = !!cfg.adblock;
+    $('#ytblock').checked = cfg.youtubeAdblock !== false;
     const st = cfg.adblockStatus || {};
     let text = 'Aus';
     if (st.enabled) {
@@ -218,6 +219,7 @@
   // ── Eingaben ─────────────────────────────────
   $('#name').addEventListener('change', (e) => save({ name: e.target.value }));
   $('#adblock').addEventListener('change', (e) => save({ adblock: e.target.checked }));
+  $('#ytblock').addEventListener('change', (e) => save({ youtubeAdblock: e.target.checked }));
   $('#restore').addEventListener('change', (e) => save({ restoreSession: e.target.checked }));
   $('#sidebarurl').addEventListener('change', async (e) => {
     await save({ sidebarUrl: e.target.value });

@@ -881,16 +881,34 @@ function showAdblockMenu(x, y) {
       { label: `Auf dieser Seite blockiert: ${t ? t.blocked : 0}`, enabled: false },
       { label: `Seit dem Start blockiert: ${st.total}`, enabled: false },
       SEP,
+      { label: 'YouTube-Spezialblocker', type: 'checkbox', checked: config.get().youtubeAdblock !== false, click: toggleYouTubeBlocker },
+      SEP,
       { label: 'Werbeblocker ausschalten (Katti startet neu)', click: () => { config.set({ adblock: false }); restartApp(); } }
     );
   } else {
     items.push(
       { label: 'Werbeblocker ist aus', enabled: false },
       SEP,
+      { label: 'YouTube-Spezialblocker', type: 'checkbox', checked: config.get().youtubeAdblock !== false, click: toggleYouTubeBlocker },
+      SEP,
       { label: 'Werbeblocker einschalten (Katti startet neu)', click: () => { config.set({ adblock: true }); restartApp(); } }
     );
   }
   popupMenu(items, x, y);
+}
+
+function isYouTubeUrl(url) {
+  try { return /(^|\.)youtube\.com$/i.test(new URL(url).hostname); } catch { return false; }
+}
+
+function reloadYouTubeTabs() {
+  for (const t of tabs.values()) if (alive(t) && !t.pendingUrl && isYouTubeUrl(t.wc.getURL())) t.wc.reload();
+}
+
+function toggleYouTubeBlocker() {
+  config.set({ youtubeAdblock: config.get().youtubeAdblock === false });
+  reloadYouTubeTabs();
+  broadcastConfig();
 }
 
 function restartApp() {
@@ -1088,6 +1106,7 @@ function sanitizePatch(patch) {
   if (typeof patch.name === 'string') out.name = patch.name.trim().slice(0, 40);
   if (typeof patch.searchEngine === 'string' && search.isEngine(patch.searchEngine)) out.searchEngine = patch.searchEngine;
   if (typeof patch.adblock === 'boolean') out.adblock = patch.adblock;
+  if (typeof patch.youtubeAdblock === 'boolean') out.youtubeAdblock = patch.youtubeAdblock;
   if (typeof patch.restoreSession === 'boolean') out.restoreSession = patch.restoreSession;
   if (typeof patch.sidebarUrl === 'string') {
     const u = normalizeLinkUrl(patch.sidebarUrl);
@@ -1125,6 +1144,7 @@ function pageConfig() {
     name: c.name,
     searchEngine: c.searchEngine,
     adblock: c.adblock,
+    youtubeAdblock: c.youtubeAdblock !== false,
     restoreSession: c.restoreSession,
     sidebarUrl: c.sidebarUrl,
     sidebarWidth: c.sidebarWidth,
@@ -1206,12 +1226,21 @@ function registerIpc() {
     else if (d.info.state === 'progressing') d.item.cancel();
   });
 
+  // YouTube-Blocker (aus dem Tab-Vorlader)
+  ipcMain.on('yt:enabled', (e) => { e.returnValue = config.get().youtubeAdblock !== false; });
+  ipcMain.on('yt:blocked', (e) => {
+    if (tabByWc(e.sender) && !e.sender.isDestroyed()) adblock.count(e.sender.id);
+    scheduleState();
+  });
+
   ipcMain.handle('page:get-config', (e) => (pageTab(e) ? pageConfig() : null));
   ipcMain.handle('page:set-config', (e, patch) => {
     if (!pageTab(e)) return null;
     const clean = sanitizePatch(patch);
     const before = config.get().sidebarUrl;
+    const ytBefore = config.get().youtubeAdblock !== false;
     config.set(clean);
+    if (typeof clean.youtubeAdblock === 'boolean' && clean.youtubeAdblock !== ytBefore) reloadYouTubeTabs();
     if (clean.sidebarUrl && clean.sidebarUrl !== before && sidebar) sidebar.webContents.loadURL(clean.sidebarUrl).catch(() => {});
     if (clean.sidebarWidth) layout();
     broadcastConfig();

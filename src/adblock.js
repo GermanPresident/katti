@@ -110,4 +110,4 @@ function status() {
   return { enabled: state.enabled, ready: state.ready, mode: state.mode, total: state.total };
 }
 
-module.exports = { init, status, hostBlocked };
+module.exports = { init, status, hostBlocked, count };
