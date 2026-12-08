@@ -3,6 +3,7 @@
   const katti = window.katti;
   const $ = (sel) => document.querySelector(sel);
   let cfg = null;
+  let dnsPicking = false; // „Eigener DoH-Server“ gewählt, aber noch nicht geprüft
 
   const PRESETS = [
     { name: 'Claude', url: 'https://claude.ai/new' },
@@ -221,7 +222,17 @@
         dns.appendChild(o);
       }
     }
-    dns.value = n.dns || 'aus';
+    if (!dnsPicking) dns.value = n.dns || 'aus';
+    const shown = dns.value;
+    $('#dnscustombox').hidden = shown !== 'eigener';
+    if (document.activeElement !== $('#dnscustom') && !$('#dnscustom').value) $('#dnscustom').value = n.dnsCustom || '';
+    for (const el of document.querySelectorAll('.dohonly')) el.hidden = (n.dns || 'aus') === 'aus';
+    $('#dnsstrict').checked = n.dnsStrict !== false;
+    let host = '';
+    try { host = n.dnsActive ? new URL(n.dnsActive.replace(/\{\?dns\}$/, '')).host : ''; } catch { host = ''; }
+    $('#dnsinfo').textContent = host
+      ? `Aktiv: ${host} · ${n.dnsStrict !== false ? 'nur verschlüsselt' : 'mit Ausweichen aufs Router-DNS'}. Dein Internetanbieter sieht nicht mehr, welche Seiten du aufrufst.`
+      : 'Fragt Webadressen verschlüsselt per HTTPS ab statt im Klartext beim Router. Dein Internetanbieter sieht dann nicht mehr, welche Seiten du aufrufst.';
     const t = n.tor || {};
     const texts = {
       aus: t.available ? 'Bereit – startet, sobald du einen Tor-Tab öffnest.' : 'In dieser Version nicht enthalten.',
@@ -302,7 +313,47 @@
     $('#ipresult').textContent = 'Gespeichert – prüf am besten gleich deine IP.';
     saveNet(patch);
   });
-  $('#dns').addEventListener('change', (e) => saveNet({ dns: e.target.value }));
+  // DoH: Anbieter sofort übernehmen, eigenen Server erst nach erfolgreicher Prüfung.
+  function dnsMsg(text, kind) {
+    const el = $('#dnscustommsg');
+    el.hidden = !text;
+    el.textContent = text || '';
+    el.className = 'text small ' + (kind || '');
+  }
+  $('#dns').addEventListener('change', (e) => {
+    dnsMsg('');
+    if (e.target.value === 'eigener') {
+      dnsPicking = true;
+      $('#dnscustombox').hidden = false;
+      $('#dnscustom').focus();
+      return;
+    }
+    dnsPicking = false;
+    saveNet({ dns: e.target.value });
+  });
+  async function saveCustomDns() {
+    const btn = $('#dnscustomsave');
+    btn.disabled = true;
+    dnsMsg('Prüfe den Server …');
+    const next = await katti.setNetwork({ dns: 'eigener', dnsCustom: $('#dnscustom').value });
+    btn.disabled = false;
+    if (!next) return dnsMsg('Speichern fehlgeschlagen.', 'bad');
+    if (next.dnsError) return dnsMsg(next.dnsError, 'bad');
+    dnsPicking = false;
+    cfg = next;
+    render();
+    dnsMsg('✓ Server antwortet und ist jetzt aktiv.', 'good');
+  }
+  $('#dnscustomsave').addEventListener('click', saveCustomDns);
+  $('#dnscustom').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveCustomDns(); });
+  $('#dnsstrict').addEventListener('change', (e) => saveNet({ dnsStrict: e.target.checked }));
+  $('#dnstest').addEventListener('click', async () => {
+    $('#dnsresult').textContent = 'Frage nach …';
+    const r = await katti.testDns();
+    $('#dnsresult').textContent = r && r.ok
+      ? `✓ Antwortet verschlüsselt in ${r.ms} ms.`
+      : '✗ ' + ((r && r.error) || 'Keine Antwort');
+  });
 
   async function ipCheck(kind) {
     $('#ipresult').textContent = kind === 'tor' ? 'Frage über Tor nach … (kann dauern)' : 'Frage nach …';

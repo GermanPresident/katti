@@ -112,10 +112,26 @@
         </div>
         <div class="actions" style="margin-top:10px"><button id="psave" class="btn primary small">Speichern &amp; verbinden</button></div>
       </div>
-      <label class="line">
-        <span class="label">Sicheres DNS <small>Fragt Adressen verschlüsselt ab, statt beim Router.</small></span>
+      <div class="line">
+        <span class="label">DNS über HTTPS (DoH) <small id="dnsinfo">Fragt Webadressen verschlüsselt per HTTPS ab statt im Klartext beim Router. Dein Internetanbieter sieht dann nicht mehr, welche Seiten du aufrufst.</small></span>
         <select id="dns" class="field narrow"></select>
-      </label>
+      </div>
+      <div id="dnscustombox" class="proxybox" hidden>
+        <p class="text small">Adresse deines DoH-Servers, zum Beispiel von NextDNS, deinem VPN-Anbieter oder einem eigenen Pi-hole. Katti prüft sie, bevor es sie benutzt.</p>
+        <div class="dnsrow">
+          <input id="dnscustom" class="field" type="text" spellcheck="false" autocomplete="off" placeholder="https://dns.beispiel.de/dns-query">
+          <button id="dnscustomsave" class="btn primary small">Prüfen &amp; übernehmen</button>
+        </div>
+        <p id="dnscustommsg" class="text small" hidden></p>
+      </div>
+      <div class="line dohonly">
+        <span class="label">Nur verschlüsselt <small>An: Antwortet der DoH-Server nicht, lädt keine Seite, aber nichts geht unverschlüsselt raus. Aus: Katti weicht dann auf das DNS vom Router aus.</small></span>
+        <label class="switch"><input id="dnsstrict" type="checkbox"><span></span></label>
+      </div>
+      <div class="line dohonly">
+        <span class="label">DoH prüfen <small id="dnsresult">Fragt deinen DoH-Server testweise nach einer Adresse.</small></span>
+        <span class="actions"><button id="dnstest" class="btn small">Jetzt prüfen</button></span>
+      </div>
       <div class="line">
         <span class="label">Deine IP-Adresse <small id="ipresult">Zeigt, mit welcher Adresse dich Webseiten sehen.</small></span>
         <span class="actions">

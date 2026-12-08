@@ -16,7 +16,8 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Erweiterungen aus dem Chrome Web Store**, mit Knöpfen oben rechts in der Leiste. Empfehlungen wie SponsorBlock, Dark Reader oder Bitwarden findest du unter `katti://erweiterungen`.
 - **Private Tabs** (`Strg+Umschalt+N`): kein Verlauf, eigene Cookies, nach dem Schließen ist alles weg.
 - **Tor-Tabs** (`Alt+Umschalt+N`, Mac `⌥⌘N`): surfen über das Tor-Netzwerk. Tor ist eingebaut, du musst nichts installieren.
-- **VPN/Proxy und sicheres DNS:** In den Einstellungen trägst du den SOCKS5- oder HTTP-Proxy deines VPN-Anbieters ein (z. B. Mullvad, Proton, NordVPN) und wählst verschlüsseltes DNS (Cloudflare, Quad9, Mullvad mit Werbefilter …). „Meine IP prüfen“ zeigt, ob es wirkt.
+- **VPN/Proxy:** In den Einstellungen trägst du den SOCKS5- oder HTTP-Proxy deines VPN-Anbieters ein (z. B. Mullvad, Proton, NordVPN). „Meine IP prüfen“ zeigt, ob es wirkt.
+- **DNS über HTTPS (DoH):** Webadressen werden verschlüsselt abgefragt statt im Klartext beim Router. Zur Wahl stehen Cloudflare, Quad9, Mullvad, AdGuard, dnsforge und Google, oder du trägst einen **eigenen DoH-Server** ein (z. B. NextDNS oder ein eigenes Pi-hole). Katti prüft den Server, bevor er benutzt wird. Mit „Nur verschlüsselt“ geht nie etwas unverschlüsselt raus, ohne weicht Katti im Notfall auf das Router-DNS aus.
 - **Startseite** mit Begrüßung, Suche und Schnellzugriffen (Stern in der Adressleiste = `Strg+D`).
 - **Netflix & Co.** mit castLabs-Signatur (siehe unten).
 - **Automatische Updates**, wenn Katti über GitHub gebaut wird (siehe unten).

@@ -7,13 +7,70 @@ const { spawn } = require('child_process');
 const { app, session, safeStorage } = require('electron');
 const config = require('./config');
 
+// DNS über HTTPS (DoH): Adressen werden verschlüsselt per HTTPS abgefragt statt im Klartext beim Router.
 const DNS_PROVIDERS = {
   aus: { name: 'Aus (DNS vom Router)', servers: [] },
-  cloudflare: { name: 'Cloudflare (1.1.1.1)', servers: ['https://cloudflare-dns.com/dns-query'] },
-  quad9: { name: 'Quad9 (blockt Schadsoftware)', servers: ['https://dns.quad9.net/dns-query'] },
-  mullvad: { name: 'Mullvad (blockt Werbung & Tracker)', servers: ['https://adblock.dns.mullvad.net/dns-query'] },
-  google: { name: 'Google (8.8.8.8)', servers: ['https://dns.google/dns-query'] }
+  cloudflare: { name: 'Cloudflare – schnell', servers: ['https://cloudflare-dns.com/dns-query'] },
+  quad9: { name: 'Quad9 – blockt Schadseiten (Schweiz)', servers: ['https://dns.quad9.net/dns-query'] },
+  mullvad: { name: 'Mullvad – blockt Werbung & Tracker (Schweden)', servers: ['https://adblock.dns.mullvad.net/dns-query'] },
+  adguard: { name: 'AdGuard – blockt Werbung & Tracker', servers: ['https://dns.adguard-dns.com/dns-query'] },
+  dnsforge: { name: 'dnsforge – blockt Werbung (Deutschland)', servers: ['https://dnsforge.de/dns-query'] },
+  google: { name: 'Google', servers: ['https://dns.google/dns-query'] },
+  eigener: { name: 'Eigener DoH-Server …', servers: [] }
 };
+
+// Prüft eine DoH-Adresse: https, keine Zugangsdaten, optional mit {?dns}-Vorlage (RFC 8484).
+function cleanDohUrl(value) {
+  const text = String(value || '').trim();
+  if (!text || text.length > 300) return null;
+  const base = text.replace(/\{\?dns\}$/, '');
+  let url;
+  try { url = new URL(base); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash || /[{}\s]/.test(base)) return null;
+  return text;
+}
+
+function dnsServers() {
+  const c = config.get();
+  if (c.dns === 'eigener') {
+    const custom = cleanDohUrl(c.dnsCustom);
+    return custom ? [custom] : [];
+  }
+  return (DNS_PROVIDERS[c.dns] || DNS_PROVIDERS.aus).servers;
+}
+
+// Fragt „example.com“ direkt beim DoH-Server an (DNS-Nachricht per GET, RFC 8484).
+async function testDoh(server) {
+  const target = cleanDohUrl(server || dnsServers()[0]);
+  if (!target) return { ok: false, error: 'Keine gültige https-Adresse' };
+  const id = Math.floor(Math.random() * 65535);
+  const labels = 'example.com'.split('.').map((l) => Buffer.concat([Buffer.from([l.length]), Buffer.from(l)]));
+  const query = Buffer.concat([
+    Buffer.from([id >> 8, id & 255, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]),
+    ...labels, Buffer.from([0, 0, 1, 0, 1])
+  ]);
+  const b64 = query.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const base = target.replace(/\{\?dns\}$/, '');
+  const url = base + (base.includes('?') ? '&' : '?') + 'dns=' + b64;
+  const started = Date.now();
+  try {
+    const res = await session.defaultSession.fetch(url, {
+      headers: { accept: 'application/dns-message' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000)
+    });
+    const body = Buffer.from(await res.arrayBuffer());
+    const ms = Date.now() - started;
+    if (!res.ok) return { ok: false, error: `Server antwortet mit Fehler ${res.status}` };
+    if (!/dns-message/i.test(res.headers.get('content-type') || '') || body.length < 12) return { ok: false, error: 'Das ist kein DoH-Server (falsche Antwort)' };
+    const rcode = body[3] & 15;
+    const answers = body.readUInt16BE(6);
+    if (rcode !== 0 || !answers) return { ok: false, error: `DNS-Fehler (Code ${rcode})` };
+    return { ok: true, ms, server: target };
+  } catch (err) {
+    return { ok: false, error: err && err.name === 'TimeoutError' ? 'Keine Antwort (Zeitüberschreitung)' : 'Nicht erreichbar' };
+  }
+}
 
 const BLACKHOLE = { proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' };
 
@@ -77,11 +134,12 @@ function handleLogin(event, _wc, _details, authInfo, callback) {
 
 // ── Sicheres DNS ─────────────────────────────────────────────
 function applyDns() {
-  const key = config.get().dns || 'aus';
-  const provider = DNS_PROVIDERS[key] || DNS_PROVIDERS.aus;
+  const servers = dnsServers();
+  // Streng: nur verschlüsselt. Sonst darf Chromium auf das Router-DNS ausweichen, wenn der Server hängt.
+  const strict = config.get().dnsStrict !== false;
   try {
-    if (provider.servers.length) {
-      app.configureHostResolver({ secureDnsMode: 'secure', secureDnsServers: provider.servers });
+    if (servers.length) {
+      app.configureHostResolver({ secureDnsMode: strict ? 'secure' : 'automatic', secureDnsServers: servers });
     } else {
       app.configureHostResolver({ secureDnsMode: 'automatic', secureDnsServers: [] });
     }
@@ -242,12 +300,15 @@ function status() {
     proxy: { mode: p.mode || 'direkt', type: p.type || 'socks5', host: p.host || '', port: p.port || '', user: p.user || '', hasPass: !!p.pass },
     proxyActive: proxyActive(),
     dns: config.get().dns || 'aus',
-    dnsProviders: Object.entries(DNS_PROVIDERS).map(([id, v]) => ({ id, name: v.name })),
+    dnsCustom: config.get().dnsCustom || '',
+    dnsStrict: config.get().dnsStrict !== false,
+    dnsActive: dnsServers()[0] || '',
+    dnsProviders: Object.entries(DNS_PROVIDERS).map(([id, v]) => ({ id, name: v.name, server: v.servers[0] || '' })),
     tor: { ...tor, available: torAvailable() }
   };
 }
 
 module.exports = {
-  init, status, applyProxy, applyDns, proxyActive, privateSession, torSession,
+  init, status, applyProxy, applyDns, testDoh, cleanDohUrl, DNS_PROVIDERS, proxyActive, privateSession, torSession,
   startTor, stopTor, torAvailable, ipInfo, encrypt, torState: () => ({ ...tor })
 };

@@ -28,6 +28,8 @@ const DEFAULTS = {
   autoKorbHours: 48,
   sleepHours: 6,
   dns: 'aus',
+  dnsCustom: '',
+  dnsStrict: true,
   proxy: { mode: 'direkt', type: 'socks5', host: '', port: '', user: '', pass: '' },
   closedTabs: [],
   session: { tabs: [], active: 0 },

@@ -165,7 +165,31 @@ async function phase1(k) {
   watchConsole(set.wc, 'Einstellungen');
   await settle(set.wc);
   ok(await js(set.wc, "!!document.querySelector('#dns option')"), 'Einstellungen: DNS-Auswahl gefüllt');
+  ok(await js(set.wc, "document.querySelector('#dns').options.length") >= 8, 'Einstellungen: DoH-Anbieter und eigener Server wählbar');
+  // Eigener DoH-Server über die Oberfläche: falscher Server wird abgelehnt, richtiger übernommen.
+  const pick = async (value) => js(set.wc, `(() => { const s = document.querySelector('#dns'); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event('change')); return true; })()`);
+  const typeCustom = async (value) => js(set.wc, `(() => { const i = document.querySelector('#dnscustom'); i.value = ${JSON.stringify(value)}; document.querySelector('#dnscustomsave').click(); return true; })()`);
+  const msgClass = () => js(set.wc, "document.querySelector('#dnscustommsg').className");
+  await pick('eigener');
+  ok(await js(set.wc, "!document.querySelector('#dnscustombox').hidden"), 'Eigener DoH-Server: Eingabefeld erscheint');
+  await typeCustom('https://example.com/dns-query');
+  await waitFor(async () => /bad|good/.test(await msgClass()), 20000);
+  ok(/bad/.test(await msgClass()) && k.config.get().dns !== 'eigener', 'Eigener DoH-Server: falsche Adresse wird abgelehnt', await js(set.wc, "document.querySelector('#dnscustommsg').textContent"));
+  await typeCustom('https://cloudflare-dns.com/dns-query{?dns}');
+  await waitFor(async () => /good/.test(await msgClass()), 20000);
+  ok(k.config.get().dns === 'eigener' && /good/.test(await msgClass()), 'Eigener DoH-Server: echte Adresse wird geprüft und übernommen', await js(set.wc, "document.querySelector('#dnscustommsg').textContent"));
+  await js(set.wc, "document.querySelector('#dnstest').click(), true");
+  await waitFor(async () => /✓|✗/.test(await js(set.wc, "document.querySelector('#dnsresult').textContent")), 20000);
+  const dohResult = await js(set.wc, "document.querySelector('#dnsresult').textContent");
+  ok(dohResult.startsWith('✓'), 'DoH-Test-Knopf meldet Erfolg', dohResult);
+  let customWorks = false;
+  try { customWorks = (await session.defaultSession.fetch('https://example.org/', { cache: 'no-store' })).ok; } catch { customWorks = false; }
+  ok(customWorks, 'Surfen über eigenen DoH-Server klappt');
+  await js(set.wc, "document.querySelector('#dns').scrollIntoView({ block: 'center' }), true");
+  await sleep(400);
   await shotAll('08-einstellungen', k);
+  k.config.set({ dns: 'aus', dnsCustom: '' });
+  k.network.applyDns();
 
   // 8. YouTube-Blocker im echten YouTube
   const yt = k.createTab('https://www.youtube.com/watch?v=jNQXAC9IVRw', { activate: true });
@@ -214,7 +238,18 @@ async function phase1(k) {
   let dnsOk = false;
   try { dnsOk = (await ses.fetch('https://example.com/', { cache: 'no-store' })).ok; } catch (err) { dnsOk = false; }
   ok(dnsOk, 'Sicheres DNS (Cloudflare) funktioniert');
-  k.config.set({ dns: 'aus' });
+  // Jeder Anbieter in der Liste muss als DoH-Server antworten.
+  for (const [id, p] of Object.entries(k.network.DNS_PROVIDERS)) {
+    if (!p.servers.length) continue;
+    const r = await k.network.testDoh(p.servers[0]);
+    ok(r.ok, `DoH-Anbieter ${id} antwortet`, r.ok ? `${r.ms} ms` : r.error);
+  }
+  k.config.set({ dns: 'quad9', dnsStrict: false });
+  k.network.applyDns();
+  let looseOk = false;
+  try { looseOk = (await ses.fetch('https://example.net/', { cache: 'no-store' })).ok; } catch { looseOk = false; }
+  ok(looseOk, 'DoH mit Ausweichen aufs Router-DNS funktioniert');
+  k.config.set({ dns: 'aus', dnsStrict: true });
   k.network.applyDns();
 
   // 12. Konsole sauber?

@@ -1647,7 +1647,19 @@ function registerIpc() {
       if (patch.port !== undefined) { const port = Number(patch.port); next.port = Number.isInteger(port) && port > 0 && port < 65536 ? port : ''; }
       if (typeof patch.user === 'string') next.user = patch.user.slice(0, 200);
       if (typeof patch.pass === 'string') next.pass = patch.pass ? network.encrypt(patch.pass) : '';
-      if (typeof patch.dns === 'string') config.set({ dns: patch.dns });
+      if (typeof patch.dns === 'string' && network.DNS_PROVIDERS[patch.dns]) {
+        if (patch.dns === 'eigener') {
+          // Eigener Server: nur übernehmen, wenn er wirklich als DoH-Server antwortet.
+          const custom = network.cleanDohUrl(patch.dnsCustom !== undefined ? patch.dnsCustom : config.get().dnsCustom);
+          if (!custom) return { ...pageConfig(), dnsError: 'Bitte eine https-Adresse eintragen, z. B. https://dns.beispiel.de/dns-query' };
+          const test = await network.testDoh(custom);
+          if (!test.ok) return { ...pageConfig(), dnsError: 'Nicht übernommen: ' + test.error };
+          config.set({ dns: 'eigener', dnsCustom: custom });
+        } else {
+          config.set({ dns: patch.dns });
+        }
+      }
+      if (typeof patch.dnsStrict === 'boolean') config.set({ dnsStrict: patch.dnsStrict });
     }
     config.set({ proxy: next });
     network.applyDns();
@@ -1661,6 +1673,7 @@ function registerIpc() {
     scheduleState();
     return pageConfig();
   });
+  onPage('page:dns-test', async () => network.testDoh());
   onPage('page:ip-check', async (tab, kind) => {
     try { return { ok: true, ...(await network.ipInfo(['tor', 'privat'].includes(kind) ? kind : 'normal')) }; }
     catch (err) { return { ok: false, error: String(err.message || err) }; }

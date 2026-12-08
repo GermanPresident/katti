@@ -32,6 +32,7 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
     openStore: () => ipcRenderer.invoke('page:ext-store'),
     setNetwork: (patch) => ipcRenderer.invoke('page:net-set', patch),
     ipCheck: (kind) => ipcRenderer.invoke('page:ip-check', kind),
+    testDns: () => ipcRenderer.invoke('page:dns-test'),
     torStart: () => ipcRenderer.invoke('page:tor-start'),
     torState: () => ipcRenderer.invoke('page:tor-state'),
     torTab: () => ipcRenderer.invoke('page:tor-tab')
