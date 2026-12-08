@@ -57,7 +57,6 @@ jobs:
         if: always()
         run: |
           set +e
-          cp -a ~/.config/Katti /tmp/katti-sicherung
           xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 2>&1 | tee selbsttest-2.log
           code=${PIPESTATUS[0]}
           echo "Electron-Exitcode: $code"
@@ -65,52 +64,14 @@ jobs:
           grep -q "SELBSTTEST BEENDET" selbsttest-2.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
 
-      - name: Fehlersuche – Absturz beim Beenden
+      - name: Selbsttest – dritter Start (nichts beim Beenden verloren?)
         if: always()
-        continue-on-error: true
         run: |
           set +e
-          for v in sofort; do
-            rm -rf ~/.config/Katti && cp -a /tmp/katti-sicherung ~/.config/Katti
-            KATTI_VARIANTE=$v timeout 180 xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 > variante-$v.log 2>&1
-            code=$?
-            echo "VARIANTE $v: Exitcode $code $(grep -c 'SIGTRAP' variante-$v.log) SIGTRAP"
-            grep "SELBSTTEST Info" variante-$v.log | cut -c1-400
-          done
+          xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 2>&1 | tee selbsttest-3.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-3.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-3.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
 
-      - name: Fehlersuche – Rückverfolgung mit gdb
-        if: always()
-        continue-on-error: true
-        run: |
-          set +e
-          sudo apt-get install -y -qq gdb > /dev/null
-          V=$(node -p "require('./node_modules/electron/package.json').version")
-          echo "Electron $V"
-          for kind in symbols; do
-            curl -sfL -o /tmp/el-$kind.zip "https://github.com/castlabs/electron-releases/releases/download/v$V/electron-v$V-linux-x64-$kind.zip" && echo "$kind-Paket geladen ($(du -h /tmp/el-$kind.zip | cut -f1))" || echo "$kind-Paket nicht vorhanden"
-          done
-          rm -rf ~/.config/Katti && cp -a /tmp/katti-sicherung ~/.config/Katti
-          cat > /tmp/gdb.cmd <<'GDB'
-          set pagination off
-          set print thread-events off
-          set follow-fork-mode parent
-          set detach-on-fork on
-          handle SIGPIPE nostop noprint
-          handle SIGUSR1 nostop noprint
-          handle SIGUSR2 nostop noprint
-          handle SIGCHLD nostop noprint
-          run
-          info proc mappings
-          echo \n=== RUECKVERFOLGUNG ===\n
-          bt 40
-          echo \nSTAPEL-ANFANG\n
-          x/4000gx $sp
-          echo \nSTAPEL-ENDE\n
-          GDB
-          KATTI_VARIANTE=sofort timeout 300 xvfb-run -a -s "-screen 0 1440x900x24" gdb -q -batch -x /tmp/gdb.cmd --args node_modules/electron/dist/electron . --no-sandbox --katti-selbsttest --phase2 > gdb.log 2>&1
-          echo "gdb fertig: $?"
-          grep -A3 "received signal" gdb.log
-          SYM=$(unzip -l /tmp/el-symbols.zip | awk '{print $4}' | grep '/electron.sym$' | head -1)
-          echo "Symboldatei: $SYM"
-          unzip -q -o /tmp/el-symbols.zip "$SYM" -d /tmp/el-sym
-          python3 .github/scripts/symbolisieren.py gdb.log "/tmp/el-sym/$SYM"

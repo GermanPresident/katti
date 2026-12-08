@@ -67,6 +67,9 @@ const CSP = [
 ].join('; ');
 
 process.on('unhandledRejection', (reason) => {
+  const text = String((reason && reason.message) || reason);
+  // Eingeschleuste Werbeblocker-Skripte dürfen auf einzelnen Seiten scheitern – kein Katti-Fehler.
+  if (text.startsWith('Script failed to execute')) return;
   console.error('[Katti] Unbehandelter Fehler:', (reason && reason.stack) || reason);
 });
 
@@ -107,6 +110,7 @@ let round = null; // Aufräumrunde: { queue: [tabIds], pos, done, korb, kept }
 let banner = null; // Katti-Hinweis oben: { kind, text, actions: [{ id, label }] }
 let lastNag = 0;
 let peakTabs = 0;
+let quitting = false; // Katti fährt herunter: keine neuen Tabs mehr anlegen
 
 // ── Hilfsfunktionen ──────────────────────────────────────────
 function hostOf(url) {
@@ -282,7 +286,7 @@ function createWindow() {
   for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
     win.on(ev, () => { layout(); scheduleState(); });
   }
-  win.on('close', () => { saveWindowState(); saveSessionNow(); });
+  win.on('close', () => { saveWindowState(); saveSessionNow(); quitting = true; });
   win.on('closed', () => { win = null; app.quit(); });
 
   const ui = win.webContents;
@@ -316,6 +320,8 @@ function layout() {
 // ── Tabs ─────────────────────────────────────────────────────
 function createTab(url = NEWTAB, opts = {}) {
   const { activate = true, afterId = null, lazy = false, title = '', kind = 'normal', lastActive = null, user = false } = opts;
+  // Beim Herunterfahren darf nichts Neues entstehen (Chromium bricht sonst hart ab).
+  if (quitting || !win || win.isDestroyed()) return null;
   const webPreferences = {
     preload: path.join(__dirname, 'preload-page.js'),
     contextIsolation: true,
@@ -492,6 +498,7 @@ function activateTab(id) {
 }
 
 function closeTab(id) {
+  if (quitting) return;
   const tab = tabs.get(id);
   if (!tab) return;
   const idx = order.indexOf(id);
@@ -529,6 +536,7 @@ function reopenClosed(index) {
   if (!last) return;
   config.set({ closedTabs: closedTabs.slice() });
   const tab = createTab(last.url, { activate: true });
+  if (!tab) return;
   const idx = Math.min(last.index, order.length - 1);
   order = order.filter((x) => x !== tab.id);
   order.splice(idx, 0, tab.id);
@@ -1754,10 +1762,11 @@ async function start() {
   const extReady = extensions.init({
     createTab: (details) => {
       const tab = createTab((details && details.url) || NEWTAB, { activate: !details || details.active !== false, user: true });
-      return tab.wc;
+      return tab ? tab.wc : null;
     },
     selectTab: (wc) => { const t = tabByWc(wc); if (t) activateTab(t.id); },
-    removeTab: (wc) => { const t = tabByWc(wc); if (t) closeTab(t.id); },
+    // Wird auch gerufen, wenn Electron Tabs beim Beenden zerstört – dann nichts tun.
+    removeTab: (wc) => { if (quitting) return; const t = tabByWc(wc); if (t) closeTab(t.id); },
     getWindow: () => win
   }).then(() => { scheduleState(); broadcastConfig(); });
   await Promise.race([
@@ -1815,6 +1824,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('before-quit', () => {
+    quitting = true;
     saveWindowState();
     saveSessionNow();
     config.saveNow();

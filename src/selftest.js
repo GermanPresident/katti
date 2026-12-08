@@ -246,45 +246,13 @@ async function phase2(k) {
   await sleep(5000);
 }
 
-// Fehlersuche: Neustart-Zustand mit gezielt veränderten Bedingungen beenden.
-async function variante(k, name) {
-  console.log('SELBSTTEST Variante', name);
-  await sleep(4000);
-  const { session } = require('electron');
-  const sw = () => { try { return JSON.stringify(Object.values(session.defaultSession.serviceWorkers.getAllRunning()).map((w) => w.scope)); } catch (e) { return 'Fehler ' + e.message; } };
-  const act = k.active();
-  console.log('SELBSTTEST Info: aktiver Tab', act && act.wc && !act.wc.isDestroyed() ? act.wc.getURL() : '-', '· laufende Service Worker', sw());
-  if (name === 'sw-weg') {
-    await session.defaultSession.clearStorageData({ storages: ['serviceworkers'] });
-    await sleep(2000);
-    console.log('SELBSTTEST Info: danach', sw());
-  }
-  if (name === 'warten') await sleep(60000);
-  if (name === 'laden') {
-    for (const t of k.normalTabs()) { k.activateTab(t.id); await sleep(400); }
-    await sleep(4000);
-  }
-  if (name === 'tabs-zu') {
-    for (const t of k.normalTabs()) {
-      try { k.win.contentView.removeChildView(t.view); } catch (e) { console.log('removeChildView', e.message); }
-      try { t.wc.close(); } catch (e) { console.log('close', e.message); }
-    }
-    await sleep(3000);
-  }
-  if (name === 'erweiterung-weg') {
-    for (const e of k.extensions.list()) await k.extensions.remove(e.id);
-    await sleep(3000);
-  }
-}
-
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
     app.exit(2);
   }, 9 * 60 * 1000);
   try {
-    if (process.env.KATTI_VARIANTE) await variante(k, process.env.KATTI_VARIANTE);
-    else if (process.argv.includes('--phase2')) await phase2(k);
+    if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {
     ok(false, 'Selbsttest ohne Absturz', err && err.stack);
