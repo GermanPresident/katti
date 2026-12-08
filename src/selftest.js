@@ -243,8 +243,28 @@ async function phase2(k) {
   await waitFor(() => k.extensions.status().ready, 30000);
   ok(k.extensions.list().length === expect.extensions, 'Erweiterungen nach Neustart geladen', `${k.extensions.list().length} von ${expect.extensions}`);
   await shotAll('13-nach-neustart', k);
-  console.log('SELBSTTEST warte 20 s vor dem Beenden …');
-  await sleep(20000);
+  await sleep(5000);
+}
+
+// Fehlersuche: Neustart-Zustand mit gezielt veränderten Bedingungen beenden.
+async function variante(k, name) {
+  console.log('SELBSTTEST Variante', name);
+  await sleep(4000);
+  if (name === 'laden') {
+    for (const t of k.normalTabs()) { k.activateTab(t.id); await sleep(400); }
+    await sleep(4000);
+  }
+  if (name === 'tabs-zu') {
+    for (const t of k.normalTabs()) {
+      try { k.win.contentView.removeChildView(t.view); } catch (e) { console.log('removeChildView', e.message); }
+      try { t.wc.close(); } catch (e) { console.log('close', e.message); }
+    }
+    await sleep(3000);
+  }
+  if (name === 'erweiterung-weg') {
+    for (const e of k.extensions.list()) await k.extensions.remove(e.id);
+    await sleep(3000);
+  }
 }
 
 async function run(k) {
@@ -253,7 +273,8 @@ async function run(k) {
     app.exit(2);
   }, 9 * 60 * 1000);
   try {
-    if (process.argv.includes('--phase2')) await phase2(k);
+    if (process.env.KATTI_VARIANTE) await variante(k, process.env.KATTI_VARIANTE);
+    else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {
     ok(false, 'Selbsttest ohne Absturz', err && err.stack);

@@ -21,6 +21,9 @@ const msg = (err) => String((err && err.message) || err).slice(0, 300);
 
 async function init({ createTab, selectTab, removeTab, getWindow }) {
   ses = session.defaultSession;
+  // Nur für die Fehlersuche im Selbsttest: Teile gezielt abschalten.
+  const variante = process.argv.includes('--katti-selbsttest') ? String(process.env.KATTI_VARIANTE || '') : '';
+  if (variante === 'ohne-ext-api') { state.ready = true; return state; }
   try {
     const { ElectronChromeExtensions } = require('electron-chrome-extensions');
     extensions = new ElectronChromeExtensions({
@@ -46,6 +49,7 @@ async function init({ createTab, selectTab, removeTab, getWindow }) {
     state.error = 'Erweiterungs-Schnittstellen: ' + msg(err);
     console.error('[Katti]', state.error);
   }
+  if (variante === 'ohne-store') { state.ready = true; return state; }
   try {
     webStore = require('electron-chrome-web-store');
     await webStore.installChromeWebStore({ session: ses });

@@ -57,9 +57,22 @@ jobs:
         if: always()
         run: |
           set +e
+          cp -a ~/.config/Katti /tmp/katti-sicherung
           xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 2>&1 | tee selbsttest-2.log
           code=${PIPESTATUS[0]}
           echo "Electron-Exitcode: $code"
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-2.log || exit 1
           grep -q "SELBSTTEST BEENDET" selbsttest-2.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Fehlersuche – Absturz beim Beenden
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          for v in sofort ohne-store ohne-ext-api erweiterung-weg laden tabs-zu; do
+            rm -rf ~/.config/Katti && cp -a /tmp/katti-sicherung ~/.config/Katti
+            KATTI_VARIANTE=$v timeout 180 xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 > variante-$v.log 2>&1
+            code=$?
+            echo "VARIANTE $v: Exitcode $code $(grep -c 'SIGTRAP' variante-$v.log) SIGTRAP"
+          done
