@@ -35,8 +35,11 @@ jobs:
       - name: Tor holen
         run: node .github/scripts/tor-holen.js linux x64
 
-      - name: Chromium-Sandbox einrichten
+      - name: Electron laden & Chromium-Sandbox einrichten
         run: |
+          if [ -f node_modules/electron/install.js ]; then node node_modules/electron/install.js || true; fi
+          if [ ! -f node_modules/electron/dist/chrome-sandbox ]; then npx electron --version || true; fi
+          ls node_modules/electron/dist | head -20
           sudo chown root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 
