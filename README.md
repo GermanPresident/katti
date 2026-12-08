@@ -8,7 +8,7 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Katti-Suche:** Standard ist **Google pur**, also Google-Treffer ohne KI-Übersicht, Shopping- und Video-Kästen. Auf jeder Ergebnisseite wiederholst du dieselbe Suche mit einem Klick bei **Brave** oder **Mojeek** (beide mit eigenem, von Google unabhängigem Index).
 - **Kürzel:** `!b` Brave · `!s` Startpage · `!m` Mojeek · `!d` DuckDuckGo · `!yt` YouTube · `!w` Wikipedia · `!maps` Karte · `!gg` normales Google.
 - **Werbeblocker** (EasyList-Filter über den Ghostery-Adblocker) mit Zähler im Schild.
-- **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol.
+- **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol. Startet ein angeklicktes Video nicht, drückt Katti nach ein paar Sekunden selbst auf Abspielen und lädt notfalls einmal neu.
 - **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
 - **Verlauf** mit Suche, Tagesgruppen und „Zuletzt geschlossen“ (`Strg+H`, Mac `⌘Y`). Die Adressleiste ergänzt beim Tippen Seiten, die du oft besuchst.
 - **Tabs bleiben im Gedächtnis:** Beim nächsten Start sind alle Tabs wieder da. Sie laden erst, wenn du sie anklickst. Tabs, die lange niemand angesehen hat, schlafen (💤) und sparen Speicher.
@@ -94,7 +94,7 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 - **Erweiterungen:** Die meisten laufen, aber nicht jede Chrome-Schnittstelle gibt es in Katti. Wenn eine Erweiterung zickt, liegt es meist daran.
 - **Kein eigenes VPN:** Katti nutzt den Proxy deines VPN-Anbieters oder Tor. Ein Konto bei einem VPN-Anbieter brauchst du dafür selbst. Der Proxy gilt nur für Katti, nicht für andere Programme.
 - **Google-Anmeldung:** Katti meldet sich bei Google ehrlich mit seinem Namen. So verlangt es Google von Browsern, und das klappt mit aktuellem Electron in der Regel. Ob Google die Anmeldung zulässt, entscheidet am Ende aber Google.
-- **YouTube** ändert seine Werbung ständig. Wenn der Spezialblocker mal nicht greift, kommt die Reparatur als normales Update.
+- **YouTube** ändert seine Werbung ständig. Wenn der Spezialblocker mal nicht greift, kommt die Reparatur als normales Update. Hängt ein Video, notiert Katti das in `katti-youtube-protokoll.txt` (im selben Ordner wie die Einstellungen). Die Datei hilft bei der Fehlersuche.
 - **Kein Standardbrowser:** Links aus anderen Programmen öffnen sich weiter im bisherigen Browser.
 
 ## Wo liegt was?
