@@ -75,3 +75,17 @@ jobs:
           grep -q "SELBSTTEST BEENDET" selbsttest-3.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
 
+
+      - name: Selbsttest – YouTube-Attrappe (hängende Videos)
+        if: always()
+        run: |
+          set +e
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout /tmp/yt-key.pem -out /tmp/yt-cert.pem \
+            -subj "/CN=www.youtube.com" -addext "subjectAltName=DNS:www.youtube.com" 2>/dev/null
+          KATTI_TEST_CERT=/tmp/yt-cert.pem KATTI_TEST_KEY=/tmp/yt-key.pem \
+            xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --yt-attrappe 2>&1 | tee selbsttest-4.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-4.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-4.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }

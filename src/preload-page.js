@@ -55,19 +55,26 @@ function ytMainWorld(mode) {
   const report = () => {
     try { document.dispatchEvent(new CustomEvent('katti-yt-ad')); } catch (e) { /* egal */ }
   };
+  // Nur Antworten anfassen, die wirklich zum Player gehören – alles andere bleibt, wie YouTube es schickt.
+  const isPlayer = (o) => 'playabilityStatus' in o || 'streamingData' in o || 'videoDetails' in o;
   const prune = (obj, depth) => {
     if (!obj || typeof obj !== 'object' || depth > 4) return;
     if (Array.isArray(obj)) {
       for (const item of obj) prune(item, depth + 1);
       return;
     }
-    let hit = false;
-    for (const key of AD_KEYS) {
-      if (Object.prototype.hasOwnProperty.call(obj, key)) {
-        try { delete obj[key]; hit = true; } catch (e) { /* egal */ }
+    if (isPlayer(obj)) {
+      let hit = false;
+      for (const key of AD_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(obj, key)) {
+          try { delete obj[key]; hit = true; } catch (e) { /* egal */ }
+        }
+      }
+      if (hit) {
+        report();
+        try { window.__kattiYTpruned = (window.__kattiYTpruned || 0) + 1; } catch (e) { /* egal */ }
       }
     }
-    if (hit) report();
     if (obj.playerResponse) prune(obj.playerResponse, depth + 1);
   };
   const clean = (obj) => {
@@ -83,7 +90,7 @@ function ytMainWorld(mode) {
   });
 
   // „var ytInitialPlayerResponse = {…}“ steht direkt im HTML – beim Zuweisen säubern.
-  for (const name of ['ytInitialPlayerResponse', 'ytInitialData']) {
+  for (const name of ['ytInitialPlayerResponse']) {
     let value = clean(window[name]);
     try {
       Object.defineProperty(window, name, {
@@ -97,7 +104,7 @@ function ytMainWorld(mode) {
 }
 
 // Läuft in Kattis eigener, abgeschirmter Welt und arbeitet mit der Seite.
-function ytIsolated(send) {
+function ytIsolated(send, onStall) {
   const CSS = [
     '#masthead-ad', '#player-ads', 'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer',
     'ytd-banner-promo-renderer', 'ytd-statement-banner-renderer', 'ytd-promoted-sparkles-web-renderer',
@@ -129,12 +136,16 @@ function ytIsolated(send) {
     root.appendChild(style);
   };
 
+  // Der große Player auf der Videoseite – nicht die kleinen Vorschau-Player in der Suche.
+  const mainPlayer = () => document.querySelector('ytd-watch-flexy #movie_player, ytd-watch-grid #movie_player')
+    || document.querySelector('#movie_player, .html5-video-player');
+
   const tick = () => {
     addStyle();
     for (const btn of document.querySelectorAll(SKIP_BUTTONS)) {
       try { btn.click(); } catch (e) { /* egal */ }
     }
-    const player = document.querySelector('#movie_player, .html5-video-player');
+    const player = mainPlayer();
     const video = player ? player.querySelector('video') : null;
     const isAd = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
 
@@ -169,8 +180,57 @@ function ytIsolated(send) {
     }
   };
 
+  // Wächter: Startet ein angeklicktes Video nicht, hilft Katti nach –
+  // erst „Abspielen“ drücken, dann die Seite einmal neu laden (dann ohne Kattis Player-Eingriff).
+  let watchId = null;
+  let watchSince = 0;
+  let nudged = false;
+  const currentId = () => (location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : null);
+  const visibleError = () => [...document.querySelectorAll('#movie_player .ytp-error, #movie_player .ytp-offline-slate, yt-playability-error-supported-renderers')]
+    .some((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+  const describe = (player, video) => ({
+    readyState: video ? video.readyState : -1,
+    networkState: video ? video.networkState : -1,
+    currentTime: video ? Math.round(video.currentTime * 10) / 10 : -1,
+    paused: video ? video.paused : null,
+    hasSource: !!(video && (video.currentSrc || video.srcObject)),
+    playerClasses: player ? String(player.className).split(/\s+/).filter((c) => /ad-|playing|paused|unstarted|buffering|ended|error/.test(c)).join(' ') : ''
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && watchSince !== Infinity) watchSince = Date.now(); });
+  const watch = () => {
+    const id = currentId();
+    if (id !== watchId) { watchId = id; watchSince = Date.now(); nudged = false; }
+    if (!id || watchSince === Infinity || document.hidden) return;
+    const player = mainPlayer();
+    const video = player ? player.querySelector('video') : null;
+    const running = [...document.querySelectorAll('video')]
+      .some((v) => v.currentTime > 0.3 && !v.closest('ytd-video-preview, #inline-preview-player, ytd-miniplayer'));
+    if (running || (video && video.currentTime > 0.3)) { watchSince = Infinity; return; } // läuft
+    if (adActive || (player && player.classList.contains('ad-showing'))) { watchSince = Date.now(); return; }
+    if (visibleError()) { watchSince = Infinity; return; } // Video gesperrt, Premiere o. Ä. – nichts zu retten
+    const waited = Date.now() - watchSince;
+    if (waited > 7000 && !nudged) {
+      nudged = true;
+      onStall({ id, step: 'abspielen', ...describe(player, video) });
+      if (video) { const p = video.play(); if (p && p.catch) p.catch(() => {}); }
+    }
+    if (waited > 13000) {
+      watchSince = Infinity;
+      let again = false;
+      try { again = sessionStorage.getItem('katti-yt-retry') === id; } catch (e) { /* egal */ }
+      onStall({ id, step: again ? 'aufgegeben' : 'neu-laden', ...describe(player, video) });
+      if (!again) {
+        try {
+          sessionStorage.setItem('katti-yt-retry', id);
+          sessionStorage.setItem('katti-yt-safe', id);
+        } catch (e) { /* egal */ }
+        location.reload();
+      }
+    }
+  };
+
   document.addEventListener('katti-yt-ad', send);
-  setInterval(tick, 250);
+  setInterval(() => { tick(); try { watch(); } catch (e) { /* nie die Seite stören */ } }, 250);
   document.addEventListener('DOMContentLoaded', tick);
   tick();
 }
@@ -179,7 +239,14 @@ const YT_HOST = /(^|\.)youtube\.com$/i;
 if (location.protocol === 'https:' && YT_HOST.test(location.hostname)) {
   let enabled = true;
   try { enabled = ipcRenderer.sendSync('yt:enabled') !== false; } catch (e) { /* Standard: an */ }
-  if (enabled) {
+  // Hing dieses Video eben, lädt Katti es ohne eigenen Player-Eingriff neu (Werbung wird dann nur übersprungen).
+  let safe = false;
+  try {
+    const id = new URLSearchParams(location.search).get('v');
+    safe = !!id && sessionStorage.getItem('katti-yt-safe') === id;
+    if (safe) sessionStorage.removeItem('katti-yt-safe');
+  } catch (e) { /* egal */ }
+  if (enabled && !safe) {
     try {
       if (typeof contextBridge.executeInMainWorld === 'function') {
         contextBridge.executeInMainWorld({ func: ytMainWorld, args: ['executeInMainWorld'] });
@@ -189,12 +256,14 @@ if (location.protocol === 'https:' && YT_HOST.test(location.hostname)) {
     } catch (e) {
       try { webFrame.executeJavaScript('(' + ytMainWorld.toString() + ')("webFrame-fallback");'); } catch (e2) { /* egal */ }
     }
+  }
+  if (enabled) {
     let last = 0;
     ytIsolated(() => {
       const now = Date.now();
       if (now - last < 400) return; // eine Werbung nur einmal zählen
       last = now;
       ipcRenderer.send('yt:blocked');
-    });
+    }, (info) => ipcRenderer.send('yt:stall', { ...info, safe }));
   }
 }

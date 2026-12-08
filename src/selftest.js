@@ -281,13 +281,99 @@ async function phase2(k) {
   await sleep(5000);
 }
 
+// YouTube-Attrappe: prüft den Wächter für hängende Videos ohne echtes YouTube
+// (www.youtube.com zeigt dabei auf einen kleinen Server in diesem Test).
+async function ytAttrappe(k) {
+  const https = require('https');
+  const fs = require('fs');
+  const path = require('path');
+  const loads = {};
+  const page = `<!doctype html><html><head><meta charset="utf-8"><title>Attrappe</title></head><body>
+<ytd-app><ytd-watch-flexy><div id="player"><div id="movie_player" class="html5-video-player">
+<video class="html5-main-video" muted playsinline style="width:320px;height:180px;background:#000"></video></div></div></ytd-watch-flexy></ytd-app>
+<script>
+  const id = new URLSearchParams(location.search).get('v') || '';
+  window.__info = { kattiYT: window.__kattiYT || null };
+  const video = document.querySelector('video');
+  if (id.startsWith('laeuft')) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+    const g = c.getContext('2d');
+    setInterval(() => { g.fillStyle = 'hsl(' + (Date.now() / 10 % 360) + ',80%,50%)'; g.fillRect(0, 0, 64, 64); }, 40);
+    video.srcObject = c.captureStream(25);
+    video.play().catch(() => {});
+  }
+  if (id.startsWith('fehler')) document.querySelector('#movie_player').insertAdjacentHTML('beforeend', '<div class="ytp-error">Dieses Video ist nicht verfügbar.</div>');
+  fetch('/youtubei/v1/player').then((r) => r.json()).then((j) => { window.__player = j; });
+  fetch('/youtubei/v1/next').then((r) => r.json()).then((j) => { window.__next = j; });
+</script></body></html>`;
+  const server = https.createServer({ cert: fs.readFileSync(process.env.KATTI_TEST_CERT), key: fs.readFileSync(process.env.KATTI_TEST_KEY) }, (req, res) => {
+    const url = new URL(req.url, 'https://www.youtube.com');
+    if (url.pathname === '/watch') {
+      const id = url.searchParams.get('v');
+      loads[id] = (loads[id] || 0) + 1;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(page);
+    }
+    if (url.pathname === '/youtubei/v1/player') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: {}, adPlacements: [{ x: 1 }], playerAds: [{ x: 1 }] }));
+    }
+    if (url.pathname === '/youtubei/v1/next') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ contents: {}, adSlots: [{ x: 1 }] }));
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((resolve) => server.listen(8443, '127.0.0.1', resolve));
+  const logFile = path.join(app.getPath('userData'), 'katti-youtube-protokoll.txt');
+  try { fs.unlinkSync(logFile); } catch { /* noch keins */ }
+  const logText = () => { try { return fs.readFileSync(logFile, 'utf8'); } catch { return ''; } };
+
+  // 1. Video läuft: nichts tun, Werbedaten nur im Player entfernen.
+  const a = k.createTab('https://www.youtube.com/watch?v=laeuft1', { activate: true });
+  await settle(a.wc);
+  await sleep(16000);
+  const infoA = await js(a.wc, '({ yt: !!window.__kattiYT, info: window.__info, player: window.__player, next: window.__next, t: document.querySelector("video").currentTime })');
+  ok(infoA && infoA.yt && infoA.t > 1, 'Attrappe: laufendes Video spielt', JSON.stringify({ yt: infoA && infoA.yt, t: infoA && infoA.t }));
+  ok(loads.laeuft1 === 1, 'Attrappe: laufendes Video wird nicht neu geladen', `${loads.laeuft1} Ladevorgänge`);
+  ok(infoA && infoA.player && !infoA.player.adPlacements && !infoA.player.playerAds && infoA.player.streamingData, 'Attrappe: Werbedaten aus der Player-Antwort entfernt', JSON.stringify(infoA && infoA.player));
+  ok(infoA && infoA.next && Array.isArray(infoA.next.adSlots), 'Attrappe: andere YouTube-Antworten bleiben unverändert', JSON.stringify(infoA && infoA.next));
+  k.closeTab(a.id);
+
+  // 2. Video hängt: erst anstoßen, dann einmal neu laden (ohne Player-Eingriff), dann aufgeben.
+  const b = k.createTab('https://www.youtube.com/watch?v=haengt1', { activate: true });
+  await settle(b.wc);
+  await waitFor(() => loads.haengt1 >= 2, 35000);
+  ok(loads.haengt1 === 2, 'Attrappe: hängendes Video wird einmal neu geladen', `${loads.haengt1} Ladevorgänge`);
+  await settle(b.wc);
+  await sleep(1500);
+  const infoB = await js(b.wc, '({ yt: !!window.__kattiYT, info: window.__info })');
+  ok(infoB && !infoB.yt, 'Attrappe: nach dem Neuladen ohne Kattis Player-Eingriff', JSON.stringify(infoB));
+  await sleep(17000);
+  ok(loads.haengt1 === 2, 'Attrappe: keine Neulade-Schleife', `${loads.haengt1} Ladevorgänge`);
+  const log = logText();
+  ok(/"step":"abspielen"/.test(log) && /"step":"neu-laden"/.test(log) && /"step":"aufgegeben"/.test(log), 'Attrappe: Hänger stehen im YouTube-Protokoll', log.split('\n').length - 1 + ' Zeilen');
+  console.log('SELBSTTEST Protokoll:\n' + log.trim());
+  await shotAll('14-attrappe-haengt', k);
+  k.closeTab(b.id);
+
+  // 3. Gesperrtes Video: nicht neu laden.
+  const c = k.createTab('https://www.youtube.com/watch?v=fehler1', { activate: true });
+  await settle(c.wc);
+  await sleep(16000);
+  ok(loads.fehler1 === 1, 'Attrappe: gesperrtes Video wird in Ruhe gelassen', `${loads.fehler1} Ladevorgänge`);
+  k.closeTab(c.id);
+  server.close();
+}
+
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
     app.exit(2);
   }, 9 * 60 * 1000);
   try {
-    if (process.argv.includes('--phase2')) await phase2(k);
+    if (process.argv.includes('--yt-attrappe')) await ytAttrappe(k);
+    else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {
     ok(false, 'Selbsttest ohne Absturz', err && err.stack);

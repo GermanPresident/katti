@@ -20,6 +20,12 @@ const tabcare = require('./tabcare');
 const network = require('./network');
 const extensions = require('./extensions');
 
+// Nur für den Selbsttest: eine YouTube-Attrappe auf dem eigenen Rechner statt der echten Seite.
+if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--yt-attrappe')) {
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP www.youtube.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('ignore-certificate-errors');
+}
+
 const isMac = process.platform === 'darwin';
 const NEWTAB = 'katti://neuer-tab/';
 const SETTINGS = 'katti://einstellungen/';
@@ -1581,6 +1587,21 @@ function registerIpc() {
 
   // YouTube-Blocker (aus dem Tab-Vorlader)
   ipcMain.on('yt:enabled', (e) => { e.returnValue = config.get().youtubeAdblock !== false; });
+  // Hängt ein YouTube-Video, notiert Katti das in einer kleinen Protokolldatei (hilft bei der Fehlersuche).
+  ipcMain.on('yt:stall', (e, info) => {
+    if (!tabByWc(e.sender)) return;
+    const clean = {};
+    for (const [key, value] of Object.entries(info || {})) {
+      if (['string', 'number', 'boolean'].includes(typeof value)) clean[key] = typeof value === 'string' ? value.slice(0, 80) : value;
+    }
+    const line = `${new Date().toISOString()} ${JSON.stringify(clean)}\n`;
+    console.log('[Katti] YouTube-Video hängt:', line.trim());
+    const file = path.join(app.getPath('userData'), 'katti-youtube-protokoll.txt');
+    try {
+      if (fs.existsSync(file) && fs.statSync(file).size > 100 * 1024) fs.renameSync(file, file + '.alt');
+      fs.appendFileSync(file, line);
+    } catch (err) { /* egal */ }
+  });
   ipcMain.on('yt:blocked', (e) => {
     if (tabByWc(e.sender) && !e.sender.isDestroyed()) adblock.count(e.sender.id);
     scheduleState();
