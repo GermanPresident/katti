@@ -70,10 +70,46 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          for v in sofort nur-listener sw-filter sw-nie warten; do
+          for v in sofort; do
             rm -rf ~/.config/Katti && cp -a /tmp/katti-sicherung ~/.config/Katti
             KATTI_VARIANTE=$v timeout 180 xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 > variante-$v.log 2>&1
             code=$?
             echo "VARIANTE $v: Exitcode $code $(grep -c 'SIGTRAP' variante-$v.log) SIGTRAP"
             grep "SELBSTTEST Info" variante-$v.log | cut -c1-400
           done
+
+      - name: Fehlersuche – Rückverfolgung mit gdb
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          sudo apt-get install -y -qq gdb > /dev/null
+          V=$(node -p "require('./node_modules/electron/package.json').version")
+          echo "Electron $V"
+          for kind in debug symbols; do
+            curl -sfL -o /tmp/el-$kind.zip "https://github.com/castlabs/electron-releases/releases/download/v$V/electron-v$V-linux-x64-$kind.zip" && echo "$kind-Paket geladen ($(du -h /tmp/el-$kind.zip | cut -f1))" || echo "$kind-Paket nicht vorhanden"
+          done
+          if [ -f /tmp/el-debug.zip ]; then mkdir -p /tmp/el-debug && unzip -q -o /tmp/el-debug.zip -d /tmp/el-debug && find /tmp/el-debug -maxdepth 3 | head -20; fi
+          DBG=$(find /tmp/el-debug -name 'electron.debug' 2>/dev/null | head -1)
+          rm -rf ~/.config/Katti && cp -a /tmp/katti-sicherung ~/.config/Katti
+          EXTRA=""
+          [ -n "$DBG" ] && EXTRA="-ex 'symbol-file $DBG'"
+          cat > /tmp/gdb.cmd <<'GDB'
+          set pagination off
+          set print thread-events off
+          set follow-fork-mode parent
+          set detach-on-fork on
+          handle SIGPIPE nostop noprint
+          handle SIGUSR1 nostop noprint
+          handle SIGUSR2 nostop noprint
+          handle SIGCHLD nostop noprint
+          run
+          echo \n=== RUECKVERFOLGUNG ===\n
+          bt 40
+          echo \n=== ALLE FAEDEN ===\n
+          thread apply all bt 8
+          GDB
+          [ -n "$DBG" ] && sed -i "1i symbol-file $DBG" /tmp/gdb.cmd
+          KATTI_VARIANTE=sofort timeout 300 xvfb-run -a -s "-screen 0 1440x900x24" gdb -q -batch -x /tmp/gdb.cmd --args node_modules/electron/dist/electron . --no-sandbox --katti-selbsttest --phase2 > gdb.log 2>&1
+          echo "gdb fertig: $?"
+          grep -v "^\[New \|^\[Thread \|^\[Detaching\|^\[Inferior" gdb.log | grep -A400 "SIGTRAP\|RUECKVERFOLGUNG" | head -300
