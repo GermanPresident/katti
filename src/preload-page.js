@@ -82,12 +82,11 @@ function ytMainWorld(mode) {
   });
 
   // „var ytInitialPlayerResponse = {…}“ steht direkt im HTML – beim Zuweisen säubern.
-  // Nicht löschbar, damit YouTube den Haken nicht einfach entfernen kann.
   for (const name of ['ytInitialPlayerResponse', 'ytInitialData']) {
     let value = clean(window[name]);
     try {
       Object.defineProperty(window, name, {
-        configurable: false,
+        configurable: true,
         enumerable: true,
         get: () => value,
         set: (next) => { value = clean(next); }

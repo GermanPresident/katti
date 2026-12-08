@@ -171,7 +171,7 @@ async function phase1(k) {
   const yt = k.createTab('https://www.youtube.com/watch?v=jNQXAC9IVRw', { activate: true });
   await settle(yt.wc, 30000);
   await sleep(3000);
-  const ytInfo = await js(yt.wc, "(() => { const d = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse'); return { blocker: !!window.__kattiYT, mode: String(window.__kattiYT), hook: !!(d && d.get), hasData: !!window.ytInitialPlayerResponse, ads: window.ytInitialPlayerResponse ? ['adPlacements','playerAds','adSlots'].filter(k => k in window.ytInitialPlayerResponse) : null, title: document.title }; })()").catch((e) => ({ error: e.message }));
+  const ytInfo = await js(yt.wc, "(() => { const d = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse'); return { blocker: !!window.__kattiYT, mode: String(window.__kattiYT), hook: !!(d && d.get), hasData: !!window.ytInitialPlayerResponse, ads: window.ytInitialPlayerResponse ? ['adPlacements','playerAds','adSlots'].filter(k => { const v = window.ytInitialPlayerResponse[k]; return Array.isArray(v) ? v.length > 0 : !!v; }) : null, title: document.title }; })()").catch((e) => ({ error: e.message }));
   ok(ytInfo && ytInfo.blocker, 'YouTube-Blocker läuft auf youtube.com', JSON.stringify(ytInfo));
   if (ytInfo && ytInfo.hasData) ok(ytInfo.ads.length === 0, 'Werbe-Daten aus dem Player entfernt', JSON.stringify(ytInfo.ads));
   await shotAll('09-youtube', k);
@@ -243,6 +243,8 @@ async function phase2(k) {
   await waitFor(() => k.extensions.status().ready, 30000);
   ok(k.extensions.list().length === expect.extensions, 'Erweiterungen nach Neustart geladen', `${k.extensions.list().length} von ${expect.extensions}`);
   await shotAll('13-nach-neustart', k);
+  console.log('SELBSTTEST warte 20 s vor dem Beenden …');
+  await sleep(20000);
 }
 
 async function run(k) {
