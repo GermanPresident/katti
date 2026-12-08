@@ -16,6 +16,10 @@ if not exist node_modules (
   call npm install
   if errorlevel 1 goto fehler
 )
+if not exist vendor\tor\win-x64 (
+  echo  Lade Tor fuer Tor-Tabs ^(nur beim ersten Mal^) ...
+  call node .github\scripts\tor-holen.js win x64
+)
 echo  Katti startet ...
 call npm start
 exit /b 0

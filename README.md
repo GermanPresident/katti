@@ -10,6 +10,13 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Werbeblocker** (EasyList-Filter über den Ghostery-Adblocker) mit Zähler im Schild.
 - **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol.
 - **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
+- **Verlauf** mit Suche, Tagesgruppen und „Zuletzt geschlossen“ (`Strg+H`, Mac `⌘Y`). Die Adressleiste ergänzt beim Tippen Seiten, die du oft besuchst.
+- **Tabs bleiben im Gedächtnis:** Beim nächsten Start sind alle Tabs wieder da. Sie laden erst, wenn du sie anklickst. Tabs, die lange niemand angesehen hat, schlafen (💤) und sparen Speicher.
+- **Katti gegen Tab-Chaos:** Das Katzen-Maskottchen oben zählt deine Tabs und wird bei zu vielen immer zerzauster. Dann schlägt Katti eine **Aufräumrunde** vor (`Strg+Umschalt+A`): Tab für Tab entscheidest du „Erledigt“, „In den Korb“ oder „Behalten“. Jeder erledigte Tab bringt ein 🐟-Leckerli, mit genug Leckerlis steigst du vom Kätzchen bis zur Legendären Katzenkönigin auf. Tabs für später kommen in den **Katzenkorb** statt offen zu bleiben. Das Tab-Limit und wann alte Tabs von selbst in den Korb wandern, stellst du in den Einstellungen ein.
+- **Erweiterungen aus dem Chrome Web Store**, mit Knöpfen oben rechts in der Leiste. Empfehlungen wie SponsorBlock, Dark Reader oder Bitwarden findest du unter `katti://erweiterungen`.
+- **Private Tabs** (`Strg+Umschalt+N`): kein Verlauf, eigene Cookies, nach dem Schließen ist alles weg.
+- **Tor-Tabs** (`Alt+Umschalt+N`, Mac `⌥⌘N`): surfen über das Tor-Netzwerk. Tor ist eingebaut, du musst nichts installieren.
+- **VPN/Proxy und sicheres DNS:** In den Einstellungen trägst du den SOCKS5- oder HTTP-Proxy deines VPN-Anbieters ein (z. B. Mullvad, Proton, NordVPN) und wählst verschlüsseltes DNS (Cloudflare, Quad9, Mullvad mit Werbefilter …). „Meine IP prüfen“ zeigt, ob es wirkt.
 - **Startseite** mit Begrüßung, Suche und Schnellzugriffen (Stern in der Adressleiste = `Strg+D`).
 - **Netflix & Co.** mit castLabs-Signatur (siehe unten).
 - **Automatische Updates**, wenn Katti über GitHub gebaut wird (siehe unten).
@@ -71,6 +78,10 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 | `Strg+F` | Auf der Seite suchen |
 | `Strg+D` | Seite zu Schnellzugriffen |
 | `Strg+Umschalt+K` | Claude-Seitenleiste |
+| `Strg+H` (Mac: `⌘Y`) | Verlauf |
+| `Strg+Umschalt+N` | Privater Tab |
+| `Alt+Umschalt+N` (Mac: `⌥⌘N`) | Tor-Tab |
+| `Strg+Umschalt+A` | Aufräumrunde mit Katti |
 | `Strg+Tab` / `Strg+1…9` | Tabs wechseln |
 | `Strg + / − / 0` | Zoom |
 | `Alt+←` / `Alt+→` (Mac: `⌘[` / `⌘]`) | Zurück / Vorwärts |
@@ -78,7 +89,9 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 
 ## Was Katti (noch) nicht kann
 
-- **Keine Erweiterungen** aus dem Chrome Web Store, **kein Passwort-Speicher**, **kein Sync**.
+- **Kein eigener Passwort-Speicher** und **kein Sync**. Für Passwörter eignet sich die Erweiterung Bitwarden.
+- **Erweiterungen:** Die meisten laufen, aber nicht jede Chrome-Schnittstelle gibt es in Katti. Wenn eine Erweiterung zickt, liegt es meist daran.
+- **Kein eigenes VPN:** Katti nutzt den Proxy deines VPN-Anbieters oder Tor. Ein Konto bei einem VPN-Anbieter brauchst du dafür selbst. Der Proxy gilt nur für Katti, nicht für andere Programme.
 - **Google-Anmeldung:** Katti meldet sich bei Google ehrlich mit seinem Namen. So verlangt es Google von Browsern, und das klappt mit aktuellem Electron in der Regel. Ob Google die Anmeldung zulässt, entscheidet am Ende aber Google.
 - **YouTube** ändert seine Werbung ständig. Wenn der Spezialblocker mal nicht greift, kommt die Reparatur als normales Update.
 - **Kein Standardbrowser:** Links aus anderen Programmen öffnen sich weiter im bisherigen Browser.
@@ -87,9 +100,15 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 
 - `src/main.js`: das Herz (Fenster, Tabs, Menüs, Kürzel)
 - `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/updater.js`: Updates
+- `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
+- `src/selftest.js`: Selbsttest, der bei jeder Änderung auf GitHub den echten Browser durchprobiert
 - `src/ui/`: die Leiste oben · `src/pages/`: Startseite, Einstellungen, Fehlerseite
 - `build/`: App-Symbole und die castLabs-Signatur-Schritte
 - `.github/workflows/`: automatischer Bau und wöchentliche Sicherheitsupdates
-- Deine Einstellungen: `katti-einstellungen.json` (Windows: `%APPDATA%\Katti`, Mac: `~/Library/Application Support/Katti`)
+- Deine Einstellungen, dein Verlauf (`katti-verlauf.json`) und dein Korb (`katti-korb.json`) liegen unter Windows in `%APPDATA%\Katti`, auf dem Mac in `~/Library/Application Support/Katti`.
+
+## Lizenz
+
+Katti steht unter der GPL-3.0 (wegen der eingebauten Erweiterungs-Unterstützung aus `electron-chrome-extensions`). Du darfst Katti frei nutzen, ändern und weitergeben. Wer eine veränderte Fassung weitergibt, muss den Quellcode mitliefern.
 
 Viel Spaß beim Surfen! 🐾

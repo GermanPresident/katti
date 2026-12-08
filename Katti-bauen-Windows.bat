@@ -13,6 +13,9 @@ if errorlevel 1 (
 echo  Schritt 1/2: Bausteine laden ^(1-3 Minuten^) ...
 call npm install
 if errorlevel 1 goto fehler
+echo  Tor fuer Tor-Tabs laden ...
+call node .github\scripts\tor-holen.js win x64
+if errorlevel 1 echo  Hinweis: Tor konnte nicht geladen werden - Katti geht trotzdem, nur ohne Tor-Tabs.
 echo  Schritt 2/2: Katti-Installer bauen ^(2-5 Minuten^) ...
 call npm run bauen-win
 if errorlevel 1 goto fehler

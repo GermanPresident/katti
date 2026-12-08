@@ -10,6 +10,8 @@ fi
 fail() { echo ""; echo "  Da ist etwas schiefgegangen. Bitte die Meldungen oben an Claude schicken."; read -r; exit 1; }
 echo "  Schritt 1/2: Bausteine laden (1–3 Minuten) …"
 npm install || fail
+echo "  Tor für Tor-Tabs laden …"
+node .github/scripts/tor-holen.js mac x64 arm64 || echo "  Hinweis: Tor konnte nicht geladen werden – Katti geht trotzdem, nur ohne Tor-Tabs."
 echo "  Schritt 2/2: Katti-App bauen (2–5 Minuten) …"
 npm run bauen-mac || fail
 echo ""
