@@ -64,6 +64,12 @@ function ytMainWorld(mode) {
       return;
     }
     if (isPlayer(obj)) {
+      // Abspiel-Status merken (z. B. „LOGIN_REQUIRED“): dann gibt es für den Wächter nichts zu retten.
+      try {
+        const vid = obj.videoDetails && obj.videoDetails.videoId;
+        const status = obj.playabilityStatus && obj.playabilityStatus.status;
+        if (vid && status) document.documentElement.setAttribute('data-katti-yt-status', vid + ':' + status);
+      } catch (e) { /* egal */ }
       let hit = false;
       for (const key of AD_KEYS) {
         if (Object.prototype.hasOwnProperty.call(obj, key)) {
@@ -207,6 +213,8 @@ function ytIsolated(send, onStall) {
       .some((v) => v.currentTime > 0.3 && !v.closest('ytd-video-preview, #inline-preview-player, ytd-miniplayer'));
     if (running || (video && video.currentTime > 0.3)) { watchSince = Infinity; return; } // läuft
     if (adActive || (player && player.classList.contains('ad-showing'))) { watchSince = Date.now(); return; }
+    const status = document.documentElement.getAttribute('data-katti-yt-status') || '';
+    if (status.startsWith(id + ':') && !status.endsWith(':OK')) { watchSince = Infinity; return; } // YouTube verweigert selbst
     if (visibleError()) { watchSince = Infinity; return; } // Video gesperrt, Premiere o. Ä. – nichts zu retten
     const waited = Date.now() - watchSince;
     if (waited > 7000 && !nudged) {

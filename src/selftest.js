@@ -195,8 +195,13 @@ async function phase1(k) {
   const yt = k.createTab('https://www.youtube.com/watch?v=jNQXAC9IVRw', { activate: true });
   await settle(yt.wc, 30000);
   await sleep(3000);
-  const ytInfo = await js(yt.wc, "(() => { const d = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse'); return { blocker: !!window.__kattiYT, mode: String(window.__kattiYT), hook: !!(d && d.get), hasData: !!window.ytInitialPlayerResponse, ads: window.ytInitialPlayerResponse ? ['adPlacements','playerAds','adSlots'].filter(k => { const v = window.ytInitialPlayerResponse[k]; return Array.isArray(v) ? v.length > 0 : !!v; }) : null, title: document.title }; })()").catch((e) => ({ error: e.message }));
-  ok(ytInfo && ytInfo.blocker, 'YouTube-Blocker läuft auf youtube.com', JSON.stringify(ytInfo));
+  const ytInfo = await js(yt.wc, "(() => { const d = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse'); return { blocker: !!window.__kattiYT, mode: String(window.__kattiYT), hook: !!(d && d.get), hasData: !!window.ytInitialPlayerResponse, ads: window.ytInitialPlayerResponse ? ['adPlacements','playerAds','adSlots'].filter(k => { const v = window.ytInitialPlayerResponse[k]; return Array.isArray(v) ? v.length > 0 : !!v; }) : null, title: document.title, host: location.hostname, retry: sessionStorage.getItem('katti-yt-retry') }; })()").catch((e) => ({ error: e.message }));
+  if (ytInfo && ytInfo.host && !/(^|\.)youtube\.com$/.test(ytInfo.host)) {
+    // Google schickt Test-Servern manchmal statt YouTube eine Roboter-Prüfseite.
+    ok(true, 'YouTube-Blocker läuft auf youtube.com (übersprungen: Google-Roboterprüfung statt YouTube)', ytInfo.host);
+  } else {
+    ok(ytInfo && ytInfo.blocker, 'YouTube-Blocker läuft auf youtube.com', JSON.stringify(ytInfo));
+  }
   if (ytInfo && ytInfo.hasData) ok(ytInfo.ads.length === 0, 'Werbe-Daten aus dem Player entfernt', JSON.stringify(ytInfo.ads));
   await shotAll('09-youtube', k);
 
@@ -303,7 +308,7 @@ async function ytAttrappe(k) {
     video.play().catch(() => {});
   }
   if (id.startsWith('fehler')) document.querySelector('#movie_player').insertAdjacentHTML('beforeend', '<div class="ytp-error">Dieses Video ist nicht verfügbar.</div>');
-  fetch('/youtubei/v1/player').then((r) => r.json()).then((j) => { window.__player = j; });
+  fetch('/youtubei/v1/player?v=' + id).then((r) => r.json()).then((j) => { window.__player = j; });
   fetch('/youtubei/v1/next').then((r) => r.json()).then((j) => { window.__next = j; });
 </script></body></html>`;
   const server = https.createServer({ cert: fs.readFileSync(process.env.KATTI_TEST_CERT), key: fs.readFileSync(process.env.KATTI_TEST_KEY) }, (req, res) => {
@@ -315,7 +320,9 @@ async function ytAttrappe(k) {
       return res.end(page);
     }
     if (url.pathname === '/youtubei/v1/player') {
+      const id = url.searchParams.get('v') || '';
       res.writeHead(200, { 'content-type': 'application/json' });
+      if (id.startsWith('login')) return res.end(JSON.stringify({ playabilityStatus: { status: 'LOGIN_REQUIRED' }, videoDetails: { videoId: id } }));
       return res.end(JSON.stringify({ playabilityStatus: { status: 'OK' }, streamingData: {}, adPlacements: [{ x: 1 }], playerAds: [{ x: 1 }] }));
     }
     if (url.pathname === '/youtubei/v1/next') {
@@ -363,6 +370,13 @@ async function ytAttrappe(k) {
   await sleep(16000);
   ok(loads.fehler1 === 1, 'Attrappe: gesperrtes Video wird in Ruhe gelassen', `${loads.fehler1} Ladevorgänge`);
   k.closeTab(c.id);
+
+  // 4. YouTube verlangt Anmeldung: auch nicht neu laden.
+  const d = k.createTab('https://www.youtube.com/watch?v=login1', { activate: true });
+  await settle(d.wc);
+  await sleep(16000);
+  ok(loads.login1 === 1, 'Attrappe: Video mit Anmeldepflicht wird in Ruhe gelassen', `${loads.login1} Ladevorgänge`);
+  k.closeTab(d.id);
   server.close();
 }
 
