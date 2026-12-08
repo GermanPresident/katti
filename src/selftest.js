@@ -250,6 +250,15 @@ async function phase2(k) {
 async function variante(k, name) {
   console.log('SELBSTTEST Variante', name);
   await sleep(4000);
+  const { session } = require('electron');
+  const sw = () => { try { return JSON.stringify(Object.values(session.defaultSession.serviceWorkers.getAllRunning()).map((w) => w.scope)); } catch (e) { return 'Fehler ' + e.message; } };
+  const act = k.active();
+  console.log('SELBSTTEST Info: aktiver Tab', act && act.wc && !act.wc.isDestroyed() ? act.wc.getURL() : '-', '· laufende Service Worker', sw());
+  if (name === 'sw-weg') {
+    await session.defaultSession.clearStorageData({ storages: ['serviceworkers'] });
+    await sleep(2000);
+    console.log('SELBSTTEST Info: danach', sw());
+  }
   if (name === 'laden') {
     for (const t of k.normalTabs()) { k.activateTab(t.id); await sleep(400); }
     await sleep(4000);

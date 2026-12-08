@@ -44,6 +44,8 @@ async function init({ createTab, selectTab, removeTab, getWindow }) {
       removeWindow: () => {}
     });
     if (typeof ElectronChromeExtensions.handleCRXProtocol === 'function') ElectronChromeExtensions.handleCRXProtocol(ses);
+    if (variante === 'ohne-sw-preload') ses.unregisterPreloadScript('crx-mv3-preload');
+    if (variante === 'ohne-frame-preload') ses.unregisterPreloadScript('crx-mv2-preload');
     state.apis = true;
   } catch (err) {
     state.error = 'Erweiterungs-Schnittstellen: ' + msg(err);

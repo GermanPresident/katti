@@ -70,9 +70,10 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          for v in sofort ohne-store ohne-ext-api erweiterung-weg laden tabs-zu; do
+          for v in sofort ohne-sw-preload ohne-frame-preload sw-weg ohne-store laden; do
             rm -rf ~/.config/Katti && cp -a /tmp/katti-sicherung ~/.config/Katti
             KATTI_VARIANTE=$v timeout 180 xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 > variante-$v.log 2>&1
             code=$?
             echo "VARIANTE $v: Exitcode $code $(grep -c 'SIGTRAP' variante-$v.log) SIGTRAP"
+            grep "SELBSTTEST Info" variante-$v.log | cut -c1-400
           done
