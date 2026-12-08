@@ -24,6 +24,24 @@ async function init({ createTab, selectTab, removeTab, getWindow }) {
   // Nur für die Fehlersuche im Selbsttest: Teile gezielt abschalten.
   const variante = process.argv.includes('--katti-selbsttest') ? String(process.env.KATTI_VARIANTE || '') : '';
   if (variante === 'ohne-ext-api') { state.ready = true; return state; }
+  if (variante === 'nur-listener') {
+    ses.serviceWorkers.on('running-status-changed', ({ runningStatus, versionId }) => {
+      if (runningStatus === 'starting') console.log('SELBSTTEST Info: Worker', versionId, !!ses.serviceWorkers.getWorkerFromVersionID(versionId));
+    });
+    state.ready = true; return state;
+  }
+  if (variante === 'sw-filter' || variante === 'sw-nie') {
+    const sw = ses.serviceWorkers;
+    const orig = sw.getWorkerFromVersionID.bind(sw);
+    sw.getWorkerFromVersionID = (id) => {
+      if (variante === 'sw-nie') return undefined;
+      let scope = '';
+      try { scope = String((sw.getAllRunning()[id] || {}).scope || ''); } catch (e) { /* unbekannt */ }
+      console.log('SELBSTTEST Info: Worker', id, scope || '(Bereich unbekannt)');
+      return scope && !scope.startsWith('chrome-extension://') ? undefined : orig(id);
+    };
+    console.log('SELBSTTEST Info: Patch aktiv', ses.serviceWorkers.getWorkerFromVersionID === sw.getWorkerFromVersionID);
+  }
   try {
     const { ElectronChromeExtensions } = require('electron-chrome-extensions');
     extensions = new ElectronChromeExtensions({

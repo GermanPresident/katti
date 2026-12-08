@@ -259,6 +259,7 @@ async function variante(k, name) {
     await sleep(2000);
     console.log('SELBSTTEST Info: danach', sw());
   }
+  if (name === 'warten') await sleep(60000);
   if (name === 'laden') {
     for (const t of k.normalTabs()) { k.activateTab(t.id); await sleep(400); }
     await sleep(4000);
