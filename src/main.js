@@ -66,6 +66,10 @@ const CSP = [
   "base-uri 'none'"
 ].join('; ');
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[Katti] Unbehandelter Fehler:', (reason && reason.stack) || reason);
+});
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'katti', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);

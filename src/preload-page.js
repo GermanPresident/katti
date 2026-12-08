@@ -46,9 +46,9 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
 // ─────────────────────────────────────────────────────────────
 
 // Läuft in der Welt der Seite – muss vor YouTubes eigenen Skripten starten.
-function ytMainWorld() {
+function ytMainWorld(mode) {
   if (window.__kattiYT) return;
-  try { Object.defineProperty(window, '__kattiYT', { value: true }); } catch (e) { /* egal */ }
+  try { Object.defineProperty(window, '__kattiYT', { value: mode || true }); } catch (e) { /* egal */ }
 
   const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
   const report = () => {
@@ -82,15 +82,18 @@ function ytMainWorld() {
   });
 
   // „var ytInitialPlayerResponse = {…}“ steht direkt im HTML – beim Zuweisen säubern.
-  let initial;
-  try {
-    Object.defineProperty(window, 'ytInitialPlayerResponse', {
-      configurable: true,
-      enumerable: true,
-      get: () => initial,
-      set: (value) => { initial = clean(value); }
-    });
-  } catch (e) { /* egal */ }
+  // Nicht löschbar, damit YouTube den Haken nicht einfach entfernen kann.
+  for (const name of ['ytInitialPlayerResponse', 'ytInitialData']) {
+    let value = clean(window[name]);
+    try {
+      Object.defineProperty(window, name, {
+        configurable: false,
+        enumerable: true,
+        get: () => value,
+        set: (next) => { value = clean(next); }
+      });
+    } catch (e) { /* egal */ }
+  }
 }
 
 // Läuft in Kattis eigener, abgeschirmter Welt und arbeitet mit der Seite.
@@ -179,12 +182,12 @@ if (location.protocol === 'https:' && YT_HOST.test(location.hostname)) {
   if (enabled) {
     try {
       if (typeof contextBridge.executeInMainWorld === 'function') {
-        contextBridge.executeInMainWorld({ func: ytMainWorld });
+        contextBridge.executeInMainWorld({ func: ytMainWorld, args: ['executeInMainWorld'] });
       } else {
-        webFrame.executeJavaScript('(' + ytMainWorld.toString() + ')();');
+        webFrame.executeJavaScript('(' + ytMainWorld.toString() + ')("webFrame");');
       }
     } catch (e) {
-      try { webFrame.executeJavaScript('(' + ytMainWorld.toString() + ')();'); } catch (e2) { /* egal */ }
+      try { webFrame.executeJavaScript('(' + ytMainWorld.toString() + ')("webFrame-fallback");'); } catch (e2) { /* egal */ }
     }
     let last = 0;
     ytIsolated(() => {

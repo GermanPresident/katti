@@ -44,8 +44,22 @@ jobs:
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 
       - name: Selbsttest – erster Start
-        run: xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest 2>&1 | tee selbsttest-1.log
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest 2>&1 | tee selbsttest-1.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-1.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-1.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
 
       - name: Selbsttest – nach Neustart
         if: always()
-        run: xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 2>&1 | tee selbsttest-2.log
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --phase2 2>&1 | tee selbsttest-2.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-2.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-2.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }

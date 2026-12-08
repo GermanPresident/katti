@@ -116,7 +116,15 @@ async function init(ses, enabled, blockedCallback) {
 function attach(ses) {
   if (!state.enabled || !ses || attached.has(ses)) return;
   try {
-    if (state.mode === 'ghostery' && blocker) { blocker.enableBlockingInSession(ses); attached.add(ses); }
+    if (state.mode === 'ghostery' && blocker) {
+      if (typeof blocker.onBeforeRequest === 'function') {
+        ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, blocker.onBeforeRequest);
+        if (typeof blocker.onHeadersReceived === 'function') ses.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, blocker.onHeadersReceived);
+      } else {
+        enableBasic(ses);
+      }
+      attached.add(ses);
+    }
     else if (state.mode === 'einfach') enableBasic(ses);
     else pendingSessions.add(ses);
   } catch (err) {

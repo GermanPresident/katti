@@ -171,7 +171,7 @@ async function phase1(k) {
   const yt = k.createTab('https://www.youtube.com/watch?v=jNQXAC9IVRw', { activate: true });
   await settle(yt.wc, 30000);
   await sleep(3000);
-  const ytInfo = await js(yt.wc, "({ blocker: !!window.__kattiYT, hasData: !!window.ytInitialPlayerResponse, ads: window.ytInitialPlayerResponse ? ['adPlacements','playerAds','adSlots'].filter(k => k in window.ytInitialPlayerResponse) : null, title: document.title })").catch((e) => ({ error: e.message }));
+  const ytInfo = await js(yt.wc, "(() => { const d = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse'); return { blocker: !!window.__kattiYT, mode: String(window.__kattiYT), hook: !!(d && d.get), hasData: !!window.ytInitialPlayerResponse, ads: window.ytInitialPlayerResponse ? ['adPlacements','playerAds','adSlots'].filter(k => k in window.ytInitialPlayerResponse) : null, title: document.title }; })()").catch((e) => ({ error: e.message }));
   ok(ytInfo && ytInfo.blocker, 'YouTube-Blocker läuft auf youtube.com', JSON.stringify(ytInfo));
   if (ytInfo && ytInfo.hasData) ok(ytInfo.ads.length === 0, 'Werbe-Daten aus dem Player entfernt', JSON.stringify(ytInfo.ads));
   await shotAll('09-youtube', k);
@@ -258,8 +258,9 @@ async function run(k) {
   }
   clearTimeout(timeout);
   console.log(`SELBSTTEST FERTIG: ${passed} bestanden, ${failed} fehlgeschlagen`);
-  k.saveAll();
-  setTimeout(() => app.exit(failed ? 1 : 0), 800);
+  // Wie ein normales Beenden (zeigt, ob Katti beim Schließen sauber herunterfährt).
+  app.once('quit', () => console.log('SELBSTTEST BEENDET'));
+  setTimeout(() => app.quit(), 500);
 }
 
 module.exports = { run };

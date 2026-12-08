@@ -388,7 +388,6 @@ body.privat #addressform:focus-within, body.tor #addressform:focus-within { bord
 .korb { position: relative; width: auto; min-width: 32px; padding: 0 6px; display: flex; gap: 3px; color: var(--muted); }
 .korb:hover { color: var(--text); }
 browser-action-list { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
-browser-action-list:empty { display: none; }
 
 /* ── Katti-Hinweis ──────────────────────────── */
 #kattibar {
