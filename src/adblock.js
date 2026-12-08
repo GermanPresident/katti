@@ -29,6 +29,8 @@ const state = {
 };
 
 let onBlocked = () => {};
+let blocker = null;
+const attached = new Set();
 
 function hostBlocked(hostname) {
   const h = hostname.toLowerCase();
@@ -36,6 +38,7 @@ function hostBlocked(hostname) {
 }
 
 function enableBasic(ses) {
+  attached.add(ses);
   ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     if (details.resourceType === 'mainFrame') return callback({});
     let blocked = false;
@@ -68,12 +71,13 @@ async function loadGhostery(ses) {
   } catch { /* noch kein Cache */ }
 
   const fetchFn = (url, opts) => net.fetch(url, opts);
-  const blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchFn, {
+  blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchFn, {
     path: cachePath,
     read: fs.promises.readFile,
     write: fs.promises.writeFile
   });
   blocker.enableBlockingInSession(ses);
+  attached.add(ses);
   const handler = (request) => count(request && typeof request.tabId === 'number' ? request.tabId : undefined);
   blocker.on('request-blocked', handler);
   blocker.on('request-redirected', handler);
@@ -103,11 +107,26 @@ async function init(ses, enabled, blockedCallback) {
     try { enableBasic(ses); } catch (e2) { state.mode = 'aus'; state.error += ' / ' + e2; }
   }
   state.ready = true;
+  for (const extra of pendingSessions) attach(extra);
+  pendingSessions.clear();
   return state;
 }
+
+// Weitere Sitzungen (private Tabs, Tor-Tabs) mitschützen.
+function attach(ses) {
+  if (!state.enabled || !ses || attached.has(ses)) return;
+  try {
+    if (state.mode === 'ghostery' && blocker) { blocker.enableBlockingInSession(ses); attached.add(ses); }
+    else if (state.mode === 'einfach') enableBasic(ses);
+    else pendingSessions.add(ses);
+  } catch (err) {
+    console.error('[Katti] Werbeblocker für weitere Sitzung:', err);
+  }
+}
+const pendingSessions = new Set();
 
 function status() {
   return { enabled: state.enabled, ready: state.ready, mode: state.mode, total: state.total };
 }
 
-module.exports = { init, status, hostBlocked, count };
+module.exports = { init, status, hostBlocked, count, attach };

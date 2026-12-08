@@ -27,11 +27,28 @@
     speakerOff: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M16 10l4 4M20 10l-4 4"/>',
     up: '<path d="M6 15l6-6 6 6"/>',
     upgrade: '<path d="M12 18V5M6.5 10.5L12 5l5.5 5.5"/><path d="M6 21h12"/>',
+    korb: '<path d="M4 10h16l-1.6 9.2a2 2 0 0 1-2 1.8H7.6a2 2 0 0 1-2-1.8z"/><path d="M8.5 10l3.5-6 3.5 6M9.5 14v3.5M14.5 14v3.5"/>',
+    privat: '<path d="M3 11h18"/><path d="M5.5 11l1.8-5.2c.3-.8 1.3-1.1 2-.6L12 7l2.7-1.8c.7-.5 1.7-.2 2 .6L18.5 11"/><circle cx="7.5" cy="15.5" r="3"/><circle cx="16.5" cy="15.5" r="3"/><path d="M10.5 15.5h3"/>',
+    tor: '<path d="M12 21c-4 0-7-2.7-7-6.5 0-3.2 2.4-5.6 5-7.3L12 4l2 3.2c2.6 1.7 5 4.1 5 7.3 0 3.8-3 6.5-7 6.5z"/><path d="M12 18c-2.2 0-3.8-1.5-3.8-3.6 0-1.9 1.3-3.3 2.8-4.3M12 18c2.2 0 3.8-1.5 3.8-3.6 0-1.9-1.3-3.3-2.8-4.3M12 18v-7.5"/>',
     down: '<path d="M6 9l6 6 6-6"/>'
   };
   const CAT = '<svg viewBox="0 0 64 64" style="width:16px;height:16px"><path fill="#ff9a3c" d="M13.5 27.5 11.2 8.6c-.3-2.4 2.2-4 4.2-2.7l11.4 7.6a20 20 0 0 1 10.4 0l11.4-7.6c2-1.3 4.5.3 4.2 2.7l-2.3 18.9A21 21 0 0 1 54 38c0 11.6-9.8 19-22 19s-22-7.4-22-19a21 21 0 0 1 3.5-10.5z"/></svg>';
 
   const icon = (name, extra = '') => `<svg viewBox="0 0 24 24" ${extra}>${ICONS[name]}</svg>`;
+
+  // Katti-Gesicht je nach Laune: 0 zufrieden · 1 wach · 2 genervt · 3 sauer
+  const HEAD = 'M13.5 27.5 11.2 8.6c-.3-2.4 2.2-4 4.2-2.7l11.4 7.6a20 20 0 0 1 10.4 0l11.4-7.6c2-1.3 4.5.3 4.2 2.7l-2.3 18.9A21 21 0 0 1 54 38c0 11.6-9.8 19-22 19s-22-7.4-22-19a21 21 0 0 1 3.5-10.5z';
+  const FACES = [
+    '<path d="M18.5 38q5-6 10 0M35.5 38q5-6 10 0" fill="none" stroke="#16161b" stroke-width="3.2" stroke-linecap="round"/><path d="M26.5 46.5q5.5 5 11 0" fill="none" stroke="#16161b" stroke-width="2.6" stroke-linecap="round"/>',
+    '<ellipse cx="23.6" cy="37" rx="3.4" ry="4.5" fill="#16161b"/><ellipse cx="40.4" cy="37" rx="3.4" ry="4.5" fill="#16161b"/><circle cx="24.8" cy="35.3" r="1.1" fill="#fff"/><circle cx="41.6" cy="35.3" r="1.1" fill="#fff"/><path d="M29.4 44.6h5.2l-2.6 2.8z" fill="#16161b"/>',
+    '<path d="M19.5 35.5h8.5M36 35.5h8.5" stroke="#16161b" stroke-width="3" stroke-linecap="round"/><ellipse cx="23.8" cy="38.2" rx="2.8" ry="2.4" fill="#16161b"/><ellipse cx="40.2" cy="38.2" rx="2.8" ry="2.4" fill="#16161b"/><path d="M27.5 48h9" stroke="#16161b" stroke-width="2.6" stroke-linecap="round"/>',
+    '<path d="M17.5 30.5l10 4.5M46.5 30.5l-10 4.5" stroke="#16161b" stroke-width="3.4" stroke-linecap="round"/><ellipse cx="23.8" cy="39" rx="2.8" ry="3.2" fill="#16161b"/><ellipse cx="40.2" cy="39" rx="2.8" ry="3.2" fill="#16161b"/><path d="M26.5 50q5.5-5 11 0" fill="none" stroke="#16161b" stroke-width="2.8" stroke-linecap="round"/>'
+  ];
+  const FUR = ['#ffb35c', '#ff9a3c', '#ff7d2e', '#ff5a2e'];
+  const catSvg = (level) => {
+    const l = Math.max(0, Math.min(3, level || 0));
+    return `<svg viewBox="0 0 64 64"><path d="${HEAD}" fill="${FUR[l]}"/>${FACES[l]}</svg>`;
+  };
 
   // Statische Knöpfe bestücken
   $('#newtab').innerHTML = icon('plus');
@@ -42,6 +59,8 @@
   $('#shield .ico').innerHTML = icon('shield');
   $('#ki .ico').innerHTML = icon('spark');
   $('#menu').innerHTML = icon('dots');
+  $('#korbbtn .ico').innerHTML = icon('korb');
+  $('#katticlose').innerHTML = icon('close');
   $('.find-ico').innerHTML = icon('search');
   $('#findprev').innerHTML = icon('up');
   $('#findnext').innerHTML = icon('down');
@@ -84,7 +103,8 @@
 
   function setTabIcon(el, t) {
     const box = el.querySelector('.tab-icon');
-    const key = t.loading ? 'loading' : (t.favicon ? 'img:' + t.favicon : 'letter:' + (t.title || '?')[0]);
+    const kindIcon = t.tabKind === 'privat' || t.tabKind === 'tor' ? t.tabKind : null;
+    const key = t.loading ? 'loading' : (t.favicon ? 'img:' + t.favicon : kindIcon ? 'kind:' + kindIcon : 'letter:' + (t.title || '?')[0]);
     if (box.dataset.key === key) return;
     box.dataset.key = key;
     box.textContent = '';
@@ -92,6 +112,8 @@
       const s = document.createElement('span');
       s.className = 'spinner';
       box.appendChild(s);
+    } else if (!t.favicon && kindIcon) {
+      box.innerHTML = `<span class="kind">${icon(kindIcon)}</span>`;
     } else if (t.favicon) {
       const img = document.createElement('img');
       img.alt = '';
@@ -124,6 +146,9 @@
       if (!el) { el = createTabEl(t.id); tabEls.set(t.id, el); }
       el.classList.toggle('active', t.id === s.activeId);
       el.classList.toggle('before-active', i === activeIndex - 1);
+      el.classList.toggle('privat', t.tabKind === 'privat');
+      el.classList.toggle('tor', t.tabKind === 'tor');
+      el.classList.toggle('sleeping', !!t.sleeping);
       el.setAttribute('aria-selected', t.id === s.activeId ? 'true' : 'false');
       el.title = t.title;
       const titleEl = el.querySelector('.tab-title');
@@ -153,12 +178,12 @@
   }
 
   function renderSiteIcon(a) {
-    const kind = a ? (a.isNewTab ? 'new' : a.kind) : 'new';
+    const kind = a && (a.tabKind === 'privat' || a.tabKind === 'tor') ? a.tabKind : a ? (a.isNewTab ? 'new' : a.kind) : 'new';
     if (siteIcon.dataset.kind === kind) return;
     siteIcon.dataset.kind = kind;
     siteIcon.className = kind;
-    siteIcon.title = { secure: 'Sichere Verbindung', insecure: 'Keine sichere Verbindung', katti: 'Katti-Seite', file: 'Datei auf deinem Computer' }[kind] || '';
-    siteIcon.innerHTML = kind === 'secure' ? icon('lock') : kind === 'insecure' ? icon('warn')
+    siteIcon.title = { privat: 'Privater Tab – nichts wird gespeichert', tor: 'Tor-Tab – anonym über das Tor-Netz', secure: 'Sichere Verbindung', insecure: 'Keine sichere Verbindung', katti: 'Katti-Seite', file: 'Datei auf deinem Computer' }[kind] || '';
+    siteIcon.innerHTML = kind === 'privat' || kind === 'tor' ? icon(kind) : kind === 'secure' ? icon('lock') : kind === 'insecure' ? icon('warn')
       : kind === 'katti' ? CAT : kind === 'file' ? icon('file') : kind === 'other' ? icon('globe') : icon('search');
   }
 
@@ -169,7 +194,20 @@
     addressDirty = false;
     api.navigate(text);
   });
-  address.addEventListener('input', () => { addressDirty = true; });
+  let completeSeq = 0;
+  address.addEventListener('input', (e) => {
+    addressDirty = true;
+    const typed = address.value;
+    const atEnd = address.selectionStart === typed.length && address.selectionEnd === typed.length;
+    if (!e.inputType || !e.inputType.startsWith('insert') || !atEnd || typed.length < 2) return;
+    const seq = ++completeSeq;
+    api.complete(typed).then((full) => {
+      if (seq !== completeSeq || !full || address.value !== typed || document.activeElement !== address) return;
+      if (!full.toLowerCase().startsWith(typed.toLowerCase())) return;
+      address.value = typed + full.slice(typed.length);
+      address.setSelectionRange(typed.length, address.value.length);
+    }).catch(() => {});
+  });
   address.addEventListener('mousedown', () => { selectOnMouseUp = document.activeElement !== address; });
   address.addEventListener('mouseup', (e) => {
     if (selectOnMouseUp && address.selectionStart === address.selectionEnd) { e.preventDefault(); address.select(); }
@@ -185,7 +223,15 @@
   });
 
   // ── Knöpfe ────────────────────────────────────
-  $('#newtab').addEventListener('click', () => api.newTab());
+  $('#newtab').addEventListener('click', (e) => (e.shiftKey ? api.newPrivate() : api.newTab()));
+  $('#newtab').addEventListener('contextmenu', (e) => { e.preventDefault(); api.newtabMenu(); });
+  $('#mascot').addEventListener('click', () => api.round('start'));
+  $('#korbbtn').addEventListener('click', () => api.korb());
+  $('#katticlose').addEventListener('click', () => api.banner('ok'));
+  $('#rounddone').addEventListener('click', () => api.round('done'));
+  $('#roundkorb').addEventListener('click', () => api.round('korb'));
+  $('#roundkeep').addEventListener('click', () => api.round('keep'));
+  $('#roundstop').addEventListener('click', () => api.round('stop'));
   $('#back').addEventListener('click', () => api.back());
   $('#forward').addEventListener('click', () => api.forward());
   $('#reload').addEventListener('click', () => (state && state.active && state.active.loading ? api.stop() : api.reload()));
@@ -351,7 +397,81 @@
 
     $('#ki').classList.toggle('active', !!s.sidebarOpen);
     renderUpdate(s.update);
+    renderKatti(s);
     renderSearchBar(s);
+  }
+
+  // ── Katti: Laune, Korb, Hinweise, Aufräumrunde ─
+  function ago(ts) {
+    const min = Math.max(0, Math.round((Date.now() - ts) / 60000));
+    if (min < 2) return 'gerade eben';
+    if (min < 60) return `vor ${min} Min.`;
+    const h = Math.round(min / 60);
+    if (h < 24) return `vor ${h} Std.`;
+    const d = Math.round(h / 24);
+    return d === 1 ? 'gestern' : `vor ${d} Tagen`;
+  }
+
+  function renderKatti(s) {
+    const kind = (s.active && s.active.tabKind) || 'normal';
+    document.body.classList.toggle('privat', kind === 'privat');
+    document.body.classList.toggle('tor', kind === 'tor');
+    address.placeholder = kind === 'privat' ? 'Privat suchen – nichts wird gespeichert'
+      : kind === 'tor' ? (s.tor && s.tor.state === 'bereit' ? 'Über Tor suchen oder Adresse eingeben' : `Tor verbindet … ${(s.tor && s.tor.progress) || 0} %`)
+        : 'Suchen oder Adresse eingeben';
+
+    const m = s.mascot || { level: 0, count: 0, budget: 10, text: '' };
+    const mascot = $('#mascot');
+    const mkey = m.level + '|' + m.count;
+    if (mascot.dataset.key !== mkey) {
+      mascot.dataset.key = mkey;
+      mascot.className = 'mascot l' + m.level;
+      mascot.innerHTML = catSvg(m.level) + (m.level >= 2 ? `<span class="count">${m.count}</span>` : '');
+    }
+    mascot.title = `${m.text}\n${m.count} von ${m.budget} Tabs · ${s.treats || 0} 🐟\nKlick: Aufräumrunde starten`;
+
+    const kc = $('#korbcount');
+    kc.textContent = s.korbCount ? String(s.korbCount) : '';
+    $('#korbbtn').title = s.korbCount ? `Korb: ${s.korbCount} geparkte Tabs` : 'Korb – hier landen geparkte Tabs';
+
+    const ext = $('#extbar');
+    if (ext && s.active && s.active.wcId && s.active.tabKind === 'normal') {
+      if (ext.getAttribute('tab') !== String(s.active.wcId)) ext.setAttribute('tab', String(s.active.wcId));
+    }
+
+    // Hinweis-Leiste
+    const bar = $('#kattibar');
+    const b = s.banner;
+    if (!b) { bar.hidden = true; bar.dataset.key = ''; }
+    else {
+      const key = b.kind + '|' + b.text;
+      if (bar.dataset.key !== key) {
+        bar.dataset.key = key;
+        $('#katticat').innerHTML = catSvg(b.level || 0);
+        $('#kattitext').textContent = b.text;
+        const box = $('#kattiactions');
+        box.innerHTML = '';
+        for (const a of b.actions || []) {
+          const btn = document.createElement('button');
+          btn.className = 'kbtn' + (a.primary ? ' primary' : '');
+          btn.textContent = a.label;
+          btn.addEventListener('click', () => api.banner(a.id));
+          box.appendChild(btn);
+        }
+      }
+      bar.hidden = false;
+    }
+
+    // Aufräumrunde
+    const rb = $('#roundbar');
+    const r = s.round;
+    if (!r) { rb.hidden = true; }
+    else {
+      rb.hidden = false;
+      $('#roundpos').textContent = `Tab ${r.position} von ${r.total}`;
+      $('#roundage').textContent = `· zuletzt angeschaut ${ago(r.since)}`;
+      $('#roundtreats').textContent = r.treats ? `+${r.treats} 🐟` : '';
+    }
   }
 
   // ── Update-Hinweis ────────────────────────────

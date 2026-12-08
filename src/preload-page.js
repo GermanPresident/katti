@@ -3,7 +3,7 @@
 // bekommen Zugriff auf die Katti-Funktionen – normale Webseiten sehen davon nichts.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
-const KATTI_PAGES = ['neuer-tab', 'einstellungen', 'fehler'];
+const KATTI_PAGES = ['neuer-tab', 'einstellungen', 'fehler', 'verlauf', 'korb', 'erweiterungen', 'tor'];
 
 if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
   contextBridge.exposeInMainWorld('katti', {
@@ -14,7 +14,27 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
     restart: () => ipcRenderer.send('page:restart'),
     checkUpdates: () => ipcRenderer.send('page:update-check'),
     applyUpdate: () => ipcRenderer.send('page:update-apply'),
-    onConfig: (callback) => ipcRenderer.on('page:config', (_event, cfg) => callback(cfg))
+    onConfig: (callback) => ipcRenderer.on('page:config', (_event, cfg) => callback(cfg)),
+    history: (opts) => ipcRenderer.invoke('page:history-query', opts || {}),
+    historyRemove: (ids) => ipcRenderer.invoke('page:history-remove', ids),
+    historyClear: (range) => ipcRenderer.invoke('page:history-clear', range),
+    closedTabs: () => ipcRenderer.invoke('page:closed-list'),
+    restoreClosed: (index) => ipcRenderer.invoke('page:closed-restore', index),
+    open: (url, mode) => ipcRenderer.invoke('page:open', String(url || ''), mode || 'neu'),
+    korb: () => ipcRenderer.invoke('page:korb-list'),
+    korbOpen: (id) => ipcRenderer.invoke('page:korb-open', id),
+    korbRemove: (id) => ipcRenderer.invoke('page:korb-remove', id),
+    korbClear: () => ipcRenderer.invoke('page:korb-clear'),
+    startRound: () => ipcRenderer.invoke('page:round-start'),
+    extensions: () => ipcRenderer.invoke('page:ext-list'),
+    installExtension: (id) => ipcRenderer.invoke('page:ext-install', String(id)),
+    removeExtension: (id) => ipcRenderer.invoke('page:ext-remove', String(id)),
+    openStore: () => ipcRenderer.invoke('page:ext-store'),
+    setNetwork: (patch) => ipcRenderer.invoke('page:net-set', patch),
+    ipCheck: (kind) => ipcRenderer.invoke('page:ip-check', kind),
+    torStart: () => ipcRenderer.invoke('page:tor-start'),
+    torState: () => ipcRenderer.invoke('page:tor-state'),
+    torTab: () => ipcRenderer.invoke('page:tor-tab')
   });
 }
 

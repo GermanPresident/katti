@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: crx: https: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Erweiterungen</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="list.css">
+  <style>
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+    .rec { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); }
+    .rec b { font-size: 15px; }
+    .rec p { margin: 0; flex: 1; color: var(--muted); font-size: 13px; }
+    .rec .btn { align-self: flex-start; }
+    .ext-icon { width: 32px; height: 32px; border-radius: 6px; flex: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <div class="grow">
+        <h1>Erweiterungen</h1>
+        <p class="sub">Zusatzfunktionen aus dem Chrome Web Store. Ihre Knöpfe erscheinen oben rechts in der Leiste.</p>
+      </div>
+      <button id="store" class="btn primary">Chrome Web Store öffnen</button>
+    </header>
+    <p id="status" class="error" hidden></p>
+
+    <section class="card">
+      <h2>Installiert</h2>
+      <ul id="installed" class="list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Empfehlungen</h2>
+      <div id="recommended" class="grid"></div>
+    </section>
+
+    <p class="note">So installierst du alles andere: Chrome Web Store öffnen, Erweiterung aussuchen, auf „Hinzufügen“ klicken. Katti versteht die meisten Erweiterungen, aber nicht alle – manche brauchen Funktionen, die nur Google Chrome selbst hat. Erweiterungen aktualisieren sich automatisch.</p>
+  </main>
+  <script src="extensions.js"></script>
+</body>
+</html>

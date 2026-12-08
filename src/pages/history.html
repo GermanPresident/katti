@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: https: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Verlauf</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="list.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <div class="grow">
+        <h1>Verlauf</h1>
+        <p class="sub" id="count">Lädt …</p>
+      </div>
+      <div class="actions">
+        <select id="range" class="field" aria-label="Zeitraum">
+          <option value="stunde">Letzte Stunde</option>
+          <option value="heute">Heute</option>
+          <option value="alles">Alles</option>
+        </select>
+        <button id="clear" class="btn danger">Löschen …</button>
+        <button id="clearok" class="btn primary" hidden>Wirklich löschen</button>
+      </div>
+    </header>
+
+    <input id="q" class="field search" type="search" placeholder="Im Verlauf suchen …" autofocus spellcheck="false">
+
+    <section id="closedcard" class="card" hidden>
+      <h2>Kürzlich geschlossene Tabs</h2>
+      <ul id="closed" class="list"></ul>
+    </section>
+
+    <section id="days"></section>
+    <button id="more" class="btn more" hidden>Ältere Einträge laden</button>
+    <p class="note">Private Tabs und Tor-Tabs tauchen hier nie auf. Der Verlauf bleibt 120 Tage auf deinem Computer gespeichert.</p>
+  </main>
+  <script src="history.js"></script>
+</body>
+</html>

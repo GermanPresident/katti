@@ -6,12 +6,29 @@
   let selected = null;
 
   // ── Begrüßung ────────────────────────────────
+  function kattiLine() {
+    const el = document.querySelector('#katti');
+    if (!el || !cfg || !cfg.stats || !cfg.mood) return;
+    const st = cfg.stats;
+    el.innerHTML = '';
+    el.append(cfg.mood.text + ' ');
+    if (st.treats) {
+      const b = document.createElement('b');
+      b.textContent = `${st.treats} 🐟 · ${st.rank}${st.streak > 1 ? ` · ${st.streak} Tage Serie 🔥` : ''}`;
+      el.append(b);
+    }
+    el.hidden = false;
+    const korb = document.querySelector('#korblink');
+    if (korb) korb.textContent = cfg.korbCount ? `Korb (${cfg.korbCount})` : 'Korb';
+  }
+
   function greet() {
     const h = new Date().getHours();
     const name = cfg && cfg.name ? cfg.name : '';
     const base = h < 5 ? 'Na, noch wach' : h < 11 ? 'Guten Morgen' : h < 17 ? 'Hallo' : h < 22 ? 'Guten Abend' : 'Gute Nacht';
     $('#greeting').textContent = name ? `${base}, ${name}!` : `${base}!`;
     $('#date').textContent = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+    kattiLine();
   }
 
   // ── Suchmaschinen-Auswahl ────────────────────

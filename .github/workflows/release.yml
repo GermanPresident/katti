@@ -65,6 +65,14 @@ jobs:
       - name: Bausteine laden
         run: npm install
 
+      - name: Leiste bündeln
+        run: npm run bundle
+
+      - name: Tor holen
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then node .github/scripts/tor-holen.js win x64; else node .github/scripts/tor-holen.js mac x64 arm64; fi
+
       - name: Katti bauen
         shell: bash
         run: |

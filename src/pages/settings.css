@@ -137,3 +137,9 @@ input[type="range"] { flex: 1; max-width: 300px; accent-color: var(--accent); }
 .keys dd { margin: 0; color: var(--muted); }
 
 .about { margin-top: 24px; text-align: center; color: var(--muted); font-size: 12.5px; }
+
+.grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.grid2 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.grid2 .field { color: var(--text); }
+.proxybox { margin: 4px 0 8px; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }
+select.field.narrow { max-width: 320px; }

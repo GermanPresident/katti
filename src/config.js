@@ -24,6 +24,12 @@ const DEFAULTS = {
     { title: 'Wikipedia', url: 'https://de.wikipedia.org' }
   ],
   permissions: {},
+  tabBudget: 10,
+  autoKorbHours: 48,
+  sleepHours: 6,
+  dns: 'aus',
+  proxy: { mode: 'direkt', type: 'socks5', host: '', port: '', user: '', pass: '' },
+  closedTabs: [],
   session: { tabs: [], active: 0 },
   window: null
 };

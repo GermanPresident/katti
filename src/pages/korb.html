@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: https: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Korb</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="list.css">
+  <style>
+    .hero { display: flex; align-items: center; gap: 22px; padding: 22px 24px; }
+    .hero .cat { width: 84px; height: 84px; flex: none; }
+    .hero .cat svg { width: 100%; height: 100%; }
+    .hero h2 { margin: 0 0 4px; font-size: 20px; }
+    .hero p { margin: 0; color: var(--muted); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 0; }
+    .stat { padding: 12px 14px; border-radius: 12px; background: var(--card-2); border: 1px solid var(--line); }
+    .stat b { display: block; font-size: 22px; color: var(--accent-2); }
+    .stat span { font-size: 12.5px; color: var(--muted); }
+    .bar { height: 6px; margin-top: 10px; border-radius: 3px; background: var(--card-2); overflow: hidden; }
+    .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+    .open { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
+    .hero > .btn { white-space: nowrap; flex: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <div class="grow">
+        <h1>Korb 🧺</h1>
+        <p class="sub">Tabs, die du für später geparkt hast – nichts geht verloren, aber nichts nervt mehr in der Tab-Leiste.</p>
+      </div>
+    </header>
+
+    <section class="card hero">
+      <div class="cat" id="cat"></div>
+      <div class="grow">
+        <h2 id="mood">Katti …</h2>
+        <p id="rank"></p>
+        <div class="bar"><i id="progress" style="width:0%"></i></div>
+        <div class="stats">
+          <div class="stat"><b id="treats">0</b><span>🐟 Leckerlis</span></div>
+          <div class="stat"><b id="streak">0</b><span>🔥 Tage Aufräum-Serie</span></div>
+          <div class="stat"><b id="cleared">0</b><span>✓ Tabs abgearbeitet</span></div>
+        </div>
+      </div>
+      <button id="round" class="btn primary">🐾 Aufräumrunde</button>
+    </section>
+
+    <section class="card">
+      <div class="top" style="margin:0 0 6px">
+        <h2 class="grow" style="margin:0">Im Korb <span id="count" class="tag">0</span></h2>
+        <button id="clear" class="btn small danger">Korb leeren …</button>
+        <button id="clearok" class="btn small primary" hidden>Wirklich leeren</button>
+      </div>
+      <ul id="list" class="list"></ul>
+    </section>
+    <p class="note">So kommen Tabs in den Korb: in der Aufräumrunde, per Rechtsklick auf einen Tab („In den Korb legen“) oder automatisch, wenn ein Tab lange schläft (einstellbar unter Einstellungen → Aufräumen mit Katti).</p>
+  </main>
+  <script src="korb.js"></script>
+</body>
+</html>

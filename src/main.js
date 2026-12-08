@@ -15,11 +15,28 @@ const search = require('./search');
 const adblock = require('./adblock');
 const permissions = require('./permissions');
 const updater = require('./updater');
+const history = require('./history');
+const tabcare = require('./tabcare');
+const network = require('./network');
+const extensions = require('./extensions');
 
 const isMac = process.platform === 'darwin';
 const NEWTAB = 'katti://neuer-tab/';
 const SETTINGS = 'katti://einstellungen/';
-const PAGE_FILES = { 'neuer-tab': 'newtab.html', einstellungen: 'settings.html', fehler: 'error.html' };
+const PAGE_FILES = {
+  'neuer-tab': 'newtab.html',
+  einstellungen: 'settings.html',
+  fehler: 'error.html',
+  verlauf: 'history.html',
+  korb: 'korb.html',
+  erweiterungen: 'extensions.html',
+  tor: 'tor.html'
+};
+const HISTORY_PAGE = 'katti://verlauf/';
+const KORB_PAGE = 'katti://korb/';
+const EXT_PAGE = 'katti://erweiterungen/';
+const WEBSTORE = 'https://chromewebstore.google.com/';
+const NAG_PAUSE = 10 * 60 * 1000;
 const ROOTS = {
   ui: path.join(__dirname, 'ui'),
   assets: path.join(__dirname, 'assets'),
@@ -40,7 +57,7 @@ const MIME = {
 };
 const CSP = [
   "default-src 'self' katti:",
-  "img-src 'self' katti: https: http: data:",
+  "img-src 'self' katti: crx: https: http: data:",
   "style-src 'self' katti: 'unsafe-inline'",
   "script-src 'self' katti:",
   "connect-src 'self' katti:",
@@ -82,6 +99,10 @@ let sessionTimer = null;
 const pendingUrls = [];
 let started = false;
 const widevine = { state: components ? 'laedt' : 'fehlt', version: null, error: null };
+let round = null; // Aufräumrunde: { queue: [tabIds], pos, done, korb, kept }
+let banner = null; // Katti-Hinweis oben: { kind, text, actions: [{ id, label }] }
+let lastNag = 0;
+let peakTabs = 0;
 
 // ── Hilfsfunktionen ──────────────────────────────────────────
 function hostOf(url) {
@@ -115,6 +136,9 @@ function currentUrl(tab) {
 function displayUrl(url) {
   if (!url || url.startsWith(NEWTAB)) return '';
   if (url.startsWith('katti://fehler')) return errorTarget(url) || '';
+  if (url.startsWith('katti://tor')) {
+    try { return new URL(url).searchParams.get('ziel') || ''; } catch { return ''; }
+  }
   return url;
 }
 
@@ -163,38 +187,40 @@ function compact(items) {
 const SEP = { type: 'separator' };
 
 // ── Katti-eigene Seiten (katti://…) ──────────────────────────
-function registerProtocol() {
-  protocol.handle('katti', async (request) => {
-    let u;
-    try { u = new URL(request.url); } catch { return new Response('Ungültig', { status: 400 }); }
-    let root;
-    let rel = decodeURIComponent(u.pathname || '/');
-    if (u.hostname === 'ui') {
-      root = ROOTS.ui;
-      if (rel === '/' || rel === '') rel = '/index.html';
-    } else if (u.hostname === 'assets') {
-      root = ROOTS.assets;
-    } else if (PAGE_FILES[u.hostname]) {
-      root = ROOTS.pages;
-      if (rel === '/' || rel === '') rel = '/' + PAGE_FILES[u.hostname];
-    } else {
-      return new Response('Nicht gefunden', { status: 404 });
-    }
-    const file = path.normalize(path.join(root, rel));
-    if (!file.startsWith(root + path.sep)) return new Response('Verboten', { status: 403 });
-    try {
-      const body = await fs.promises.readFile(file);
-      return new Response(body, {
-        headers: {
-          'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-          'content-security-policy': CSP,
-          'cache-control': 'no-cache'
-        }
-      });
-    } catch {
-      return new Response('Nicht gefunden', { status: 404 });
-    }
-  });
+async function kattiProtocolHandler(request) {
+  let u;
+  try { u = new URL(request.url); } catch { return new Response('Ungültig', { status: 400 }); }
+  let root;
+  let rel = decodeURIComponent(u.pathname || '/');
+  if (u.hostname === 'ui') {
+    root = ROOTS.ui;
+    if (rel === '/' || rel === '') rel = '/index.html';
+  } else if (u.hostname === 'assets') {
+    root = ROOTS.assets;
+  } else if (PAGE_FILES[u.hostname]) {
+    root = ROOTS.pages;
+    if (rel === '/' || rel === '') rel = '/' + PAGE_FILES[u.hostname];
+  } else {
+    return new Response('Nicht gefunden', { status: 404 });
+  }
+  const file = path.normalize(path.join(root, rel));
+  if (!file.startsWith(root + path.sep)) return new Response('Verboten', { status: 403 });
+  try {
+    const body = await fs.promises.readFile(file);
+    return new Response(body, {
+      headers: {
+        'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+        'content-security-policy': CSP,
+        'cache-control': 'no-cache'
+      }
+    });
+  } catch {
+    return new Response('Nicht gefunden', { status: 404 });
+  }
+}
+
+function registerProtocol(ses) {
+  (ses ? ses.protocol : protocol).handle('katti', kattiProtocolHandler);
 }
 
 // ── Fenster ──────────────────────────────────────────────────
@@ -204,6 +230,11 @@ function validBounds(b) {
   const visible = screen.getAllDisplays().some(({ workArea: a }) =>
     b.x + b.width - 80 > a.x && b.x + 80 < a.x + a.width && b.y + 40 > a.y && b.y < a.y + a.height - 40);
   return visible ? b : null;
+}
+
+function uiPreloadPath() {
+  const bundled = path.join(__dirname, 'gen', 'preload-ui.bundle.js');
+  return fs.existsSync(bundled) ? bundled : path.join(__dirname, 'preload-ui.js');
 }
 
 function createWindow() {
@@ -220,7 +251,7 @@ function createWindow() {
     titleBarStyle: 'hidden',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload-ui.js'),
+      preload: uiPreloadPath(),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -280,16 +311,17 @@ function layout() {
 
 // ── Tabs ─────────────────────────────────────────────────────
 function createTab(url = NEWTAB, opts = {}) {
-  const { activate = true, afterId = null, lazy = false, title = '' } = opts;
-  const view = new WebContentsView({
-    webPreferences: {
-      preload: path.join(__dirname, 'preload-page.js'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      spellcheck: true
-    }
-  });
+  const { activate = true, afterId = null, lazy = false, title = '', kind = 'normal', lastActive = null, user = false } = opts;
+  const webPreferences = {
+    preload: path.join(__dirname, 'preload-page.js'),
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    spellcheck: true
+  };
+  if (kind === 'privat') webPreferences.session = network.privateSession();
+  if (kind === 'tor') webPreferences.session = network.torSession();
+  const view = new WebContentsView({ webPreferences });
   view.setBackgroundColor(COLORS.page);
   const tab = {
     id: nextTabId++,
@@ -301,7 +333,11 @@ function createTab(url = NEWTAB, opts = {}) {
     loading: !lazy,
     audible: false,
     blocked: 0,
-    pendingUrl: lazy ? url : null
+    pendingUrl: lazy ? url : null,
+    kind,
+    createdAt: Date.now(),
+    lastActive: Number.isFinite(lastActive) ? lastActive : Date.now(),
+    historyId: null
   };
   tabs.set(tab.id, tab);
   if (afterId != null && order.includes(afterId)) {
@@ -316,16 +352,32 @@ function createTab(url = NEWTAB, opts = {}) {
   view.setVisible(false);
   win.contentView.addChildView(view);
   wireTab(tab);
-  if (!lazy) tab.wc.loadURL(url).catch(() => { /* Fehler zeigt die Fehlerseite */ });
+  if (kind !== 'normal' || network.proxyActive()) {
+    try { tab.wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'); } catch { /* ältere Versionen */ }
+  }
+  if (kind === 'normal') extensions.addTab(tab.wc, win);
+  let target = url;
+  if (kind === 'tor' && network.torState().state !== 'bereit') {
+    network.startTor();
+    target = 'katti://tor/?ziel=' + encodeURIComponent(url.startsWith(NEWTAB) ? '' : url);
+  }
+  if (!lazy) tab.wc.loadURL(target).catch(() => { /* Fehler zeigt die Fehlerseite */ });
   if (activate) activateTab(tab.id);
   else { layout(); scheduleState(); }
   scheduleSessionSave();
+  if (user) maybeNag();
+  peakTabs = Math.max(peakTabs, order.length);
   return tab;
 }
 
 function wireTab(tab) {
   const wc = tab.wc;
-  wc.on('page-title-updated', (_e, title) => { tab.title = title; scheduleState(); scheduleSessionSave(); });
+  wc.on('page-title-updated', (_e, title) => {
+    tab.title = title;
+    if (tab.historyId) history.setTitle(tab.historyId, title);
+    scheduleState();
+    scheduleSessionSave();
+  });
   wc.on('page-favicon-updated', (_e, favicons) => { tab.favicon = (favicons && favicons[0]) || null; scheduleState(); });
   wc.on('did-start-loading', () => { tab.loading = true; scheduleState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; scheduleState(); });
@@ -337,12 +389,14 @@ function wireTab(tab) {
   wc.on('did-navigate', (_e, url) => {
     tab.url = url;
     tab.favicon = null;
+    if (tab.kind === 'normal') tab.historyId = history.add(url, '');
     scheduleState();
     scheduleSessionSave();
   });
   wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
     if (!isMainFrame) return;
     tab.url = url;
+    if (tab.kind === 'normal') tab.historyId = history.add(url, wc.getTitle());
     scheduleState();
     scheduleSessionSave();
   });
@@ -402,7 +456,7 @@ function handleWindowOpen(tab, { url, disposition, features }) {
       }
     };
   }
-  createTab(url, { activate: disposition !== 'background-tab', afterId: tab.id });
+  createTab(url, { activate: disposition !== 'background-tab', afterId: tab.id, kind: tab.kind, user: true });
   return { action: 'deny' };
 }
 
@@ -417,6 +471,8 @@ function activateTab(id) {
     }
   }
   activeId = id;
+  tab.lastActive = Date.now();
+  if (tab.kind === 'normal') extensions.selectTab(tab.wc);
   if (tab.pendingUrl) {
     const url = tab.pendingUrl;
     tab.pendingUrl = null;
@@ -437,9 +493,10 @@ function closeTab(id) {
   const idx = order.indexOf(id);
   const url = currentUrl(tab);
   const restoreUrl = url.startsWith('katti://fehler') ? errorTarget(url) : url;
-  if (restoreUrl && !restoreUrl.startsWith(NEWTAB)) {
-    closedTabs.push({ url: restoreUrl, index: idx });
+  if (tab.kind === 'normal' && restoreUrl && !restoreUrl.startsWith(NEWTAB) && isRestorable(restoreUrl)) {
+    closedTabs.push({ url: restoreUrl, index: idx, title: String(tab.title || '').slice(0, 200), t: Date.now() });
     if (closedTabs.length > 25) closedTabs.shift();
+    config.set({ closedTabs: closedTabs.slice() });
   }
   order.splice(idx, 1);
   tabs.delete(id);
@@ -447,6 +504,7 @@ function closeTab(id) {
   if (win && !win.isDestroyed()) win.contentView.removeChildView(tab.view);
   try { if (alive(tab)) tab.wc.close(); } catch { /* schon weg */ }
 
+  checkTabZero();
   if (!order.length) {
     activeId = null;
     createTab(NEWTAB);
@@ -461,9 +519,11 @@ function closeTab(id) {
   scheduleSessionSave();
 }
 
-function reopenClosed() {
-  const last = closedTabs.pop();
+function reopenClosed(index) {
+  const i = Number.isInteger(index) && index >= 0 && index < closedTabs.length ? index : closedTabs.length - 1;
+  const [last] = i >= 0 ? closedTabs.splice(i, 1) : [];
   if (!last) return;
+  config.set({ closedTabs: closedTabs.slice() });
   const tab = createTab(last.url, { activate: true });
   const idx = Math.min(last.index, order.length - 1);
   order = order.filter((x) => x !== tab.id);
@@ -531,6 +591,224 @@ function toggleStar() {
   scheduleState();
 }
 
+
+// ── Katti räumt auf: Laune, Korb, Aufräumrunde, Leckerlis ────
+function normalTabs() {
+  return order.map((id) => tabs.get(id)).filter((t) => t && t.kind === 'normal');
+}
+
+function budget() {
+  return Math.max(3, Math.min(50, Number(config.get().tabBudget) || 10));
+}
+
+function setBanner(next) {
+  banner = next;
+  scheduleState();
+}
+
+function maybeNag() {
+  const count = normalTabs().length;
+  if (count <= budget() || round || Date.now() - lastNag < NAG_PAUSE) return;
+  lastNag = Date.now();
+  const m = tabcare.mood(count, budget());
+  setBanner({
+    kind: 'zuviel',
+    level: m.level,
+    text: count > budget() * 1.5
+      ? `Miau! ${count} Tabs – Katti fängt gleich an, Sachen vom Tisch zu schubsen.`
+      : `Miau! Schon ${count} Tabs offen. Lust auf eine kurze Aufräumrunde? Jeder erledigte Tab bringt ein 🐟.`,
+    actions: [{ id: 'runde', label: '🐾 Aufräumrunde', primary: true }, { id: 'spaeter', label: 'Später' }]
+  });
+}
+
+function checkTabZero() {
+  const count = normalTabs().length;
+  if (peakTabs > budget() && count <= 3) {
+    peakTabs = count;
+    tabcare.reward(5, 0);
+    setBanner({
+      kind: 'tabzero',
+      level: 0,
+      text: 'Tab-Zero! Fast alles erledigt – Katti schnurrt und schenkt dir 5 Bonus-🐟.',
+      actions: [{ id: 'ok', label: 'Schnurr!', primary: true }]
+    });
+    broadcastConfig();
+  }
+}
+
+function parkTab(tab, reason) {
+  if (!tab) return false;
+  const url = currentUrl(tab);
+  const target = url.startsWith('katti://fehler') ? errorTarget(url) : url;
+  if (!/^(https?|file):\/\//i.test(target)) return false;
+  tabcare.park({ url: target, title: tab.title, favicon: tab.favicon, reason });
+  return true;
+}
+
+function putInKorb(id) {
+  const tab = tabs.get(id);
+  if (!tab || tab.kind !== 'normal') return;
+  if (parkTab(tab, 'hand')) {
+    tabcare.reward(1, 1);
+    closeTab(id);
+    broadcastConfig();
+  }
+}
+
+function roundCurrent() {
+  if (!round) return null;
+  while (round.pos < round.queue.length && !tabs.has(round.queue[round.pos])) round.pos++;
+  return round.pos < round.queue.length ? tabs.get(round.queue[round.pos]) : null;
+}
+
+function startRound() {
+  const list = normalTabs().filter((t) => !currentUrl(t).startsWith(NEWTAB));
+  if (list.length < 2) {
+    setBanner({ kind: 'info', level: 0, text: 'Hier gibt es nichts aufzuräumen – Katti ist zufrieden. 😺', actions: [{ id: 'ok', label: 'Okay' }] });
+    return;
+  }
+  list.sort((a, b) => (a.lastActive || 0) - (b.lastActive || 0));
+  round = { queue: list.map((t) => t.id), pos: 0, done: 0, korb: 0, kept: 0, treats: 0 };
+  banner = null;
+  showRoundTab();
+}
+
+function showRoundTab() {
+  const tab = roundCurrent();
+  if (!tab) { finishRound(); return; }
+  activateTab(tab.id);
+  scheduleState();
+}
+
+function roundAction(action) {
+  if (!round) { if (action === 'start') startRound(); return; }
+  const tab = roundCurrent();
+  if (action === 'stop') { finishRound(); return; }
+  if (!tab) { finishRound(); return; }
+  round.pos++;
+  if (action === 'done') {
+    round.done++;
+    round.treats++;
+    tabcare.reward(1, 1);
+    closeTab(tab.id);
+  } else if (action === 'korb') {
+    if (parkTab(tab, 'runde')) {
+      round.korb++;
+      round.treats++;
+      tabcare.reward(1, 1);
+      closeTab(tab.id);
+    } else {
+      round.kept++;
+    }
+  } else {
+    round.kept++;
+  }
+  // Nur noch der letzte Tab übrig? Dann ist die Runde vorbei.
+  if (normalTabs().length <= 1) { finishRound(); return; }
+  showRoundTab();
+}
+
+function finishRound() {
+  if (!round) return;
+  const r = round;
+  round = null;
+  const s = tabcare.stats();
+  const total = r.done + r.korb;
+  setBanner({
+    kind: 'fertig',
+    level: 0,
+    text: total
+      ? `Aufräumrunde geschafft: ${r.done} erledigt, ${r.korb} im Korb – +${r.treats} 🐟. Du hast jetzt ${s.treats} 🐟 · Rang: ${s.rank}${s.streak > 1 ? ` · ${s.streak} Tage Serie 🔥` : ''}`
+      : 'Runde beendet. Katti guckt beim nächsten Mal wieder vorbei.',
+    actions: [{ id: 'ok', label: total ? 'Miau, danke!' : 'Okay', primary: true }]
+  });
+  broadcastConfig();
+}
+
+function roundState() {
+  if (!round) return null;
+  const tab = roundCurrent();
+  if (!tab) return null;
+  const remaining = round.queue.slice(round.pos).filter((id) => tabs.has(id)).length;
+  const done = round.done + round.korb + round.kept;
+  return {
+    position: done + 1,
+    total: done + remaining,
+    since: tab.lastActive || tab.createdAt,
+    treats: round.treats,
+    title: tab.title
+  };
+}
+
+function bannerAction(id) {
+  const b = banner;
+  banner = null;
+  if (id === 'runde') startRound();
+  else if (id === 'korb') openKattiPage(KORB_PAGE);
+  else if (id === 'spaeter') lastNag = Date.now();
+  scheduleState();
+  return b;
+}
+
+// Tabs, die lange niemand angeschaut hat, schlafen ein – und wandern irgendwann in den Korb.
+function sleepHours() {
+  return Math.max(1, Number(config.get().sleepHours) || 6);
+}
+
+function isSleeping(tab) {
+  return tab.kind === 'normal' && tab.id !== activeId && !tab.audible &&
+    Date.now() - (tab.lastActive || tab.createdAt) > sleepHours() * 3600 * 1000;
+}
+
+function autoPark() {
+  const hours = Number(config.get().autoKorbHours);
+  if (!hours || round) return;
+  const limit = Date.now() - hours * 3600 * 1000;
+  const sleepy = normalTabs().filter((t) => t.id !== activeId && !t.audible && (t.lastActive || t.createdAt) < limit &&
+    !currentUrl(t).startsWith(NEWTAB));
+  if (!sleepy.length) return;
+  let moved = 0;
+  for (const t of sleepy) {
+    if (normalTabs().length <= 1) break;
+    if (parkTab(t, 'schlaf')) { closeTab(t.id); moved++; }
+  }
+  if (moved) {
+    setBanner({
+      kind: 'korb',
+      level: 1,
+      text: `Katti hat ${moved === 1 ? 'einen eingeschlafenen Tab' : `${moved} eingeschlafene Tabs`} in den Korb gelegt. 🧺 Nichts ist weg – du findest alles im Korb.`,
+      actions: [{ id: 'korb', label: 'Korb öffnen', primary: true }, { id: 'ok', label: 'Passt' }]
+    });
+    broadcastConfig();
+  }
+}
+
+function openKattiPage(url) {
+  for (const t of tabs.values()) {
+    if (t.kind === 'normal' && currentUrl(t).startsWith(url)) { activateTab(t.id); return t; }
+  }
+  return createTab(url, { user: true });
+}
+
+// Gemeinsame Einrichtung für jede Sitzung (normal, privat, Tor).
+const setupDone = new WeakSet();
+function setupSession(ses, kind) {
+  if (setupDone.has(ses)) return;
+  setupDone.add(ses);
+  if (ses !== session.defaultSession) registerProtocol(ses);
+  try { if (!isMac) ses.setSpellCheckerLanguages(['de-DE', 'en-US']); } catch { /* egal */ }
+  permissions.setup(ses, () => win);
+  ses.on('will-download', onDownload);
+  ses.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (details, callback) => {
+    const headers = details.requestHeaders || {};
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'user-agent') headers[key] = HONEST_UA;
+    }
+    callback({ requestHeaders: headers });
+  });
+  if (kind !== 'normal') adblock.attach(ses);
+}
+
 // ── Claude-Seitenleiste ──────────────────────────────────────
 function sidebarUrl() {
   const url = config.get().sidebarUrl;
@@ -574,6 +852,10 @@ function shortcutAction(input) {
 
   if (isMac && input.meta && input.control && key === 'f') return 'fullscreen';
   if (mod && input.shift && key === 'k') return 'sidebar';
+  if (mod && input.shift && !input.alt && key === 'n') return 'private';
+  if (mod && input.shift && key === 'a') return 'round';
+  if ((!isMac && input.alt && input.shift && !input.control && key === 'n') || (isMac && input.meta && input.alt && key === 'n')) return 'tor';
+  if ((!isMac && input.control && !input.shift && !input.alt && key === 'h') || (isMac && input.meta && !input.shift && key === 'y')) return 'history';
   if (mod && input.shift && key === 't') return 'reopen';
   if (mod && input.shift && key === 'i') return 'devtools';
   if (mod && input.shift && key === 'r') return 'hardreload';
@@ -630,7 +912,7 @@ function runAction(action, sourceWc = null) {
   const fromSidebar = sidebar && sourceWc && sourceWc === sidebar.webContents;
   const target = fromSidebar ? sourceWc : (alive(tab) ? tab.wc : null);
   switch (action) {
-    case 'newtab': createTab(NEWTAB); break;
+    case 'newtab': createTab(NEWTAB, { user: true }); break;
     case 'close': if (tab) closeTab(tab.id); break;
     case 'reopen': reopenClosed(); break;
     case 'address':
@@ -653,6 +935,12 @@ function runAction(action, sourceWc = null) {
     case 'forward': goForward(tab); break;
     case 'home': loadInTab(tab, NEWTAB); break;
     case 'settings': openSettings(); break;
+    case 'history': openKattiPage(HISTORY_PAGE); break;
+    case 'private': createTab(NEWTAB, { kind: 'privat', user: true }); break;
+    case 'tor': createTab(NEWTAB, { kind: 'tor', user: true }); break;
+    case 'round': if (round) finishRound(); else startRound(); break;
+    case 'korb': openKattiPage(KORB_PAGE); break;
+    case 'extensions': openKattiPage(EXT_PAGE); break;
     case 'fullscreen':
       if (win) { userFullscreen = !win.isFullScreen(); win.setFullScreen(userFullscreen); }
       break;
@@ -697,6 +985,8 @@ function buildAppMenu() {
       label: 'Ablage',
       submenu: [
         { label: 'Neuer Tab', accelerator: 'CmdOrCtrl+T', click: act('newtab') },
+        { label: 'Neuer privater Tab', accelerator: 'CmdOrCtrl+Shift+N', click: act('private') },
+        { label: 'Neuer Tor-Tab', accelerator: isMac ? 'Alt+Cmd+N' : 'Alt+Shift+N', click: act('tor') },
         { label: 'Geschlossenen Tab öffnen', accelerator: 'CmdOrCtrl+Shift+T', click: act('reopen') },
         { label: 'Tab schließen', accelerator: 'CmdOrCtrl+W', click: act('close') },
         SEP,
@@ -738,6 +1028,10 @@ function buildAppMenu() {
       submenu: [
         { label: 'Zurück', accelerator: isMac ? 'Cmd+[' : 'Alt+Left', click: act('back') },
         { label: 'Vorwärts', accelerator: isMac ? 'Cmd+]' : 'Alt+Right', click: act('forward') },
+        { label: 'Verlauf anzeigen', accelerator: isMac ? 'Cmd+Y' : 'Ctrl+H', click: act('history') },
+        { label: 'Aufräumrunde', accelerator: 'CmdOrCtrl+Shift+A', click: act('round') },
+        { label: 'Korb', click: act('korb') },
+        SEP,
         { label: 'Nächster Tab', accelerator: 'Ctrl+Tab', click: act('nexttab') },
         { label: 'Vorheriger Tab', accelerator: 'Ctrl+Shift+Tab', click: act('prevtab') }
       ]
@@ -759,7 +1053,14 @@ function showAppMenu(x, y) {
   const pct = alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100;
   popupMenu([
     { label: 'Neuer Tab', accelerator: 'CmdOrCtrl+T', click: () => runAction('newtab') },
+    { label: 'Neuer privater Tab', accelerator: 'CmdOrCtrl+Shift+N', click: () => runAction('private') },
+    { label: 'Neuer Tor-Tab', accelerator: isMac ? 'Alt+Cmd+N' : 'Alt+Shift+N', click: () => runAction('tor') },
     { label: 'Geschlossenen Tab öffnen', accelerator: 'CmdOrCtrl+Shift+T', enabled: closedTabs.length > 0, click: () => runAction('reopen') },
+    SEP,
+    { label: 'Verlauf', accelerator: isMac ? 'Cmd+Y' : 'Ctrl+H', click: () => runAction('history') },
+    { label: `Korb (${tabcare.list().length})`, click: () => runAction('korb') },
+    { label: round ? 'Aufräumrunde beenden' : 'Aufräumrunde starten', accelerator: 'CmdOrCtrl+Shift+A', click: () => runAction('round') },
+    { label: 'Erweiterungen', click: () => runAction('extensions') },
     SEP,
     { label: 'Auf Seite suchen …', accelerator: 'CmdOrCtrl+F', click: () => runAction('find') },
     {
@@ -789,11 +1090,13 @@ function showTabMenu(id) {
   const muted = alive(tab) && tab.wc.isAudioMuted();
   const idx = order.indexOf(id);
   popupMenu([
-    { label: 'Neuer Tab daneben', click: () => createTab(NEWTAB, { afterId: id }) },
+    { label: 'Neuer Tab daneben', click: () => createTab(NEWTAB, { afterId: id, kind: tab.kind, user: true }) },
     SEP,
     { label: 'Neu laden', click: () => { if (tab.pendingUrl) activateTab(id); else if (alive(tab)) tab.wc.reload(); } },
-    { label: 'Duplizieren', click: () => createTab(currentUrl(tab) || NEWTAB, { afterId: id }) },
+    { label: 'Duplizieren', click: () => createTab(currentUrl(tab) || NEWTAB, { afterId: id, kind: tab.kind, user: true }) },
     { label: muted ? 'Ton wieder an' : 'Stummschalten', click: () => { if (alive(tab)) { tab.wc.setAudioMuted(!muted); scheduleState(); } } },
+    SEP,
+    { label: 'In den Korb legen 🧺', enabled: tab.kind === 'normal', click: () => putInKorb(id) },
     SEP,
     { label: 'Tab schließen', click: () => closeTab(id) },
     { label: 'Andere Tabs schließen', enabled: order.length > 1, click: () => order.filter((x) => x !== id).forEach(closeTab) },
@@ -803,19 +1106,21 @@ function showTabMenu(id) {
 
 function showContextMenu(wc, p, tab) {
   const openerId = tab ? tab.id : activeId;
+  const kind = tab ? tab.kind : 'normal';
   const items = [];
   const short = (s, n = 28) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
   if (p.linkURL && !p.linkURL.startsWith('javascript:')) {
     items.push(
-      { label: 'Link in neuem Tab öffnen', click: () => createTab(p.linkURL, { activate: false, afterId: openerId }) },
+      { label: 'Link in neuem Tab öffnen', click: () => createTab(p.linkURL, { activate: false, afterId: openerId, kind, user: true }) },
+      kind === 'normal' ? { label: 'Link in privatem Tab öffnen', click: () => createTab(p.linkURL, { kind: 'privat', user: true }) } : null,
       { label: 'Link-Adresse kopieren', click: () => clipboard.writeText(p.linkURL) },
       SEP
     );
   }
   if (p.mediaType === 'image' && p.srcURL) {
     items.push(
-      { label: 'Bild in neuem Tab öffnen', click: () => createTab(p.srcURL, { activate: false, afterId: openerId }) },
+      { label: 'Bild in neuem Tab öffnen', click: () => createTab(p.srcURL, { activate: false, afterId: openerId, kind, user: true }) },
       { label: 'Bild speichern', click: () => wc.downloadURL(p.srcURL) },
       { label: 'Bild kopieren', click: () => wc.copyImageAt(p.x, p.y) },
       { label: 'Bildadresse kopieren', click: () => clipboard.writeText(p.srcURL) },
@@ -845,7 +1150,7 @@ function showContextMenu(wc, p, tab) {
       { label: 'Kopieren', click: () => wc.copy() },
       {
         label: `Mit Katti suchen: „${short(text)}“`,
-        click: () => createTab(search.resolveInput(text.slice(0, 300), config.get().searchEngine), { afterId: openerId })
+        click: () => createTab(search.resolveInput(text.slice(0, 300), config.get().searchEngine), { afterId: openerId, kind, user: true })
       },
       SEP
     );
@@ -859,6 +1164,8 @@ function showContextMenu(wc, p, tab) {
       SEP
     );
   }
+  const extItems = extensions.contextMenuItems(wc, p);
+  if (extItems.length) items.push(SEP, ...extItems, SEP);
   items.push({
     label: 'Untersuchen',
     click: () => {
@@ -1002,7 +1309,9 @@ function buildState() {
         favicon: tabFavicon(tab, u),
         loading: !!tab.loading,
         audible: !!tab.audible,
-        muted: alive(tab) ? tab.wc.isAudioMuted() : false
+        muted: alive(tab) ? tab.wc.isAudioMuted() : false,
+        tabKind: tab.kind,
+        sleeping: isSleeping(tab)
       };
     }),
     activeId,
@@ -1017,8 +1326,18 @@ function buildState() {
       blocked: t.blocked,
       starred: /^https?:/i.test(url) && cfg.quickLinks.some((l) => sameUrl(l.url, url)),
       search: search.matchSearchUrl(url),
-      zoom: alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100
+      zoom: alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100,
+      tabKind: t.kind,
+      wcId: alive(t) ? t.wc.id : null
     } : null,
+    mascot: tabcare.mood(normalTabs().length, budget()),
+    korbCount: tabcare.list().length,
+    treats: tabcare.stats().treats,
+    round: roundState(),
+    banner,
+    tor: network.torState(),
+    proxyActive: network.proxyActive(),
+    extensions: extensions.status().apis,
     sidebarOpen,
     adblock: adblock.status(),
     update: updater.status(),
@@ -1042,12 +1361,12 @@ function saveSessionNow() {
   let activeIndex = 0;
   for (const id of order) {
     const t = tabs.get(id);
-    if (!t) continue;
+    if (!t || t.kind !== 'normal') continue;
     let url = currentUrl(t);
     if (url.startsWith('katti://fehler')) url = errorTarget(url) || NEWTAB;
     if (!isRestorable(url)) continue;
     if (id === activeId) activeIndex = list.length;
-    list.push({ url, title: String(t.title || '').slice(0, 120) });
+    list.push({ url, title: String(t.title || '').slice(0, 120), lastActive: t.lastActive || Date.now() });
   }
   config.set({ session: { tabs: list, active: activeIndex } });
 }
@@ -1065,7 +1384,7 @@ function restoreTabs() {
   const cfg = config.get();
   const saved = cfg.restoreSession && cfg.session && Array.isArray(cfg.session.tabs) ? cfg.session.tabs : [];
   const list = saved.filter((t) => t && typeof t.url === 'string' && isRestorable(t.url)).slice(0, 60);
-  for (const t of list) createTab(t.url, { activate: false, lazy: true, title: t.title });
+  for (const t of list) createTab(t.url, { activate: false, lazy: true, title: t.title, lastActive: Number(t.lastActive) || Date.now() });
   if (order.length) {
     const want = Math.min(Math.max(0, Number(cfg.session.active) || 0), order.length - 1);
     activateTab(order[want]);
@@ -1107,6 +1426,9 @@ function sanitizePatch(patch) {
   if (typeof patch.searchEngine === 'string' && search.isEngine(patch.searchEngine)) out.searchEngine = patch.searchEngine;
   if (typeof patch.adblock === 'boolean') out.adblock = patch.adblock;
   if (typeof patch.youtubeAdblock === 'boolean') out.youtubeAdblock = patch.youtubeAdblock;
+  if (Number.isFinite(patch.tabBudget)) out.tabBudget = Math.max(3, Math.min(50, Math.round(patch.tabBudget)));
+  if ([0, 24, 48, 72, 168].includes(patch.autoKorbHours)) out.autoKorbHours = patch.autoKorbHours;
+  if ([2, 6, 12, 24].includes(patch.sleepHours)) out.sleepHours = patch.sleepHours;
   if (typeof patch.restoreSession === 'boolean') out.restoreSession = patch.restoreSession;
   if (typeof patch.sidebarUrl === 'string') {
     const u = normalizeLinkUrl(patch.sidebarUrl);
@@ -1155,6 +1477,14 @@ function pageConfig() {
     needsRestart: c.adblock !== adblock.status().enabled,
     update: updater.status(),
     widevine: { ...widevine },
+    tabBudget: budget(),
+    autoKorbHours: Number(c.autoKorbHours) || 0,
+    sleepHours: sleepHours(),
+    net: network.status(),
+    stats: tabcare.stats(),
+    mood: tabcare.mood(normalTabs().length, budget()),
+    korbCount: tabcare.list().length,
+    historyCount: history.count(),
     platform: process.platform,
     versions: { katti: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome }
   };
@@ -1182,7 +1512,7 @@ function registerIpc() {
   onUI('ui:switch-engine', (engineId, query) => {
     if (search.isEngine(engineId) && query) loadInTab(active(), search.searchUrl(engineId, query));
   });
-  onUI('ui:new-tab', () => createTab(NEWTAB));
+  onUI('ui:new-tab', () => createTab(NEWTAB, { user: true }));
   onUI('ui:close-tab', (id) => closeTab(id));
   onUI('ui:activate', (id) => activateTab(id));
   onUI('ui:tab-menu', (id) => showTabMenu(id));
@@ -1219,6 +1549,17 @@ function registerIpc() {
   });
   onUI('ui:focus-page', () => { const t = active(); if (alive(t)) t.wc.focus(); });
   onUI('ui:update', () => applyUpdate());
+  onUI('ui:round', (action) => roundAction(String(action)));
+  onUI('ui:banner', (id) => bannerAction(String(id)));
+  onUI('ui:korb', () => openKattiPage(KORB_PAGE));
+  onUI('ui:new-private', () => createTab(NEWTAB, { kind: 'privat', user: true }));
+  onUI('ui:new-tor', () => createTab(NEWTAB, { kind: 'tor', user: true }));
+  onUI('ui:newtab-menu', () => popupMenu([
+    { label: 'Neuer Tab', accelerator: 'CmdOrCtrl+T', click: () => runAction('newtab') },
+    { label: 'Neuer privater Tab 🕶', accelerator: 'CmdOrCtrl+Shift+N', click: () => runAction('private') },
+    { label: 'Neuer Tor-Tab 🧅', accelerator: isMac ? 'Alt+Cmd+N' : 'Alt+Shift+N', click: () => runAction('tor') }
+  ]));
+  ipcMain.handle('ui:complete', (e, text) => (fromUI(e) && active() && active().kind === 'normal' ? history.complete(String(text || '')) : null));
   onUI('ui:open-download', (id) => {
     const d = downloads.get(id);
     if (!d) return;
@@ -1234,6 +1575,87 @@ function registerIpc() {
   });
 
   ipcMain.handle('page:get-config', (e) => (pageTab(e) ? pageConfig() : null));
+
+  // Verlauf
+  const onPage = (channel, handler) => ipcMain.handle(channel, async (e, ...args) => {
+    const tab = pageTab(e);
+    if (!tab) return null;
+    return handler(tab, ...args);
+  });
+  onPage('page:history-query', (tab, opts) => history.query({
+    q: String((opts && opts.q) || '').slice(0, 200),
+    before: Number(opts && opts.before) || Infinity,
+    limit: Math.min(500, Number(opts && opts.limit) || 200)
+  }));
+  onPage('page:history-remove', (tab, ids) => history.remove(Array.isArray(ids) ? ids.slice(0, 5000) : []));
+  onPage('page:history-clear', (tab, range) => history.clear(['stunde', 'heute', 'alles'].includes(range) ? range : 'stunde'));
+  onPage('page:closed-list', () => closedTabs.slice().reverse().map((c, i) => ({ ...c, index: closedTabs.length - 1 - i })));
+  onPage('page:closed-restore', (tab, index) => { reopenClosed(Number(index)); return true; });
+  onPage('page:open', (tab, url, mode) => {
+    const u = String(url || '');
+    if (!/^(https?|file):\/\//i.test(u)) return false;
+    if (mode === 'hier') loadInTab(tab, u);
+    else createTab(u, { user: true, kind: tab.kind });
+    return true;
+  });
+
+  // Korb & Aufräumen
+  onPage('page:korb-list', () => ({ items: tabcare.list(), stats: tabcare.stats(), mood: tabcare.mood(normalTabs().length, budget()) }));
+  onPage('page:korb-open', (tab, id) => {
+    const item = tabcare.take(id);
+    if (item) createTab(item.url, { user: true, title: item.title });
+    broadcastConfig();
+    scheduleState();
+    return !!item;
+  });
+  onPage('page:korb-remove', (tab, id) => { tabcare.take(id); broadcastConfig(); scheduleState(); return true; });
+  onPage('page:korb-clear', () => { tabcare.clearKorb(); broadcastConfig(); scheduleState(); return true; });
+  onPage('page:round-start', () => { startRound(); return true; });
+
+  // Erweiterungen
+  onPage('page:ext-list', () => ({ installed: extensions.list(), recommended: extensions.RECOMMENDED, status: extensions.status() }));
+  onPage('page:ext-install', async (tab, id) => {
+    try { await extensions.install(String(id)); return { ok: true, installed: extensions.list() }; }
+    catch (err) { return { ok: false, error: String(err.message || err) }; }
+  });
+  onPage('page:ext-remove', async (tab, id) => {
+    try { await extensions.remove(String(id)); return { ok: true, installed: extensions.list() }; }
+    catch (err) { return { ok: false, error: String(err.message || err) }; }
+  });
+  onPage('page:ext-store', () => { createTab(WEBSTORE, { user: true }); return true; });
+
+  // Verbindung
+  onPage('page:net-set', async (tab, patch) => {
+    const cur = config.get().proxy || {};
+    const next = { ...cur };
+    if (patch && typeof patch === 'object') {
+      if (['direkt', 'proxy'].includes(patch.mode)) next.mode = patch.mode;
+      if (['socks5', 'http', 'https'].includes(patch.type)) next.type = patch.type;
+      if (typeof patch.host === 'string') next.host = patch.host.trim().replace(/^[a-z0-9]+:\/\//i, '').replace(/\/.*$/, '').slice(0, 200);
+      if (patch.port !== undefined) { const port = Number(patch.port); next.port = Number.isInteger(port) && port > 0 && port < 65536 ? port : ''; }
+      if (typeof patch.user === 'string') next.user = patch.user.slice(0, 200);
+      if (typeof patch.pass === 'string') next.pass = patch.pass ? network.encrypt(patch.pass) : '';
+      if (typeof patch.dns === 'string') config.set({ dns: patch.dns });
+    }
+    config.set({ proxy: next });
+    network.applyDns();
+    await network.applyProxy();
+    for (const t of tabs.values()) {
+      if (alive(t) && t.kind === 'normal') {
+        try { t.wc.setWebRTCIPHandlingPolicy(network.proxyActive() ? 'disable_non_proxied_udp' : 'default'); } catch { /* egal */ }
+      }
+    }
+    broadcastConfig();
+    scheduleState();
+    return pageConfig();
+  });
+  onPage('page:ip-check', async (tab, kind) => {
+    try { return { ok: true, ...(await network.ipInfo(['tor', 'privat'].includes(kind) ? kind : 'normal')) }; }
+    catch (err) { return { ok: false, error: String(err.message || err) }; }
+  });
+  onPage('page:tor-start', () => network.startTor().then(() => network.torState()));
+  onPage('page:tor-state', () => network.torState());
+  onPage('page:tor-tab', () => { createTab(NEWTAB, { kind: 'tor', user: true }); return true; });
   ipcMain.handle('page:set-config', (e, patch) => {
     if (!pageTab(e)) return null;
     const clean = sanitizePatch(patch);
@@ -1265,24 +1687,53 @@ function registerIpc() {
   ipcMain.on('page:update-apply', (e) => { if (pageTab(e)) applyUpdate(); });
 }
 
+// ── Selbsttest-Zugang ────────────────────────────────────────
+function selftestApi() {
+  return {
+    win: () => win,
+    uiHeight: () => uiHeight,
+    active,
+    normalTabs,
+    createTab,
+    closeTab,
+    activateTab,
+    loadInTab,
+    runAction,
+    roundAction,
+    openKattiPage,
+    buildState,
+    history,
+    tabcare,
+    network,
+    extensions,
+    config,
+    saveAll: () => {
+      saveWindowState();
+      saveSessionNow();
+      config.saveNow();
+      history.saveNow();
+      tabcare.saveNow();
+      network.stopTor();
+    }
+  };
+}
+
 // ── Start ────────────────────────────────────────────────────
 async function start() {
   config.load();
+  history.load();
+  tabcare.load();
+  closedTabs.push(...(config.get().closedTabs || []).filter((c) => c && typeof c.url === 'string').slice(-25));
   Menu.setApplicationMenu(buildAppMenu());
   registerProtocol();
 
   const ses = session.defaultSession;
-  try { if (!isMac) ses.setSpellCheckerLanguages(['de-DE', 'en-US']); } catch { /* egal */ }
-  permissions.setup(ses, () => win);
-  ses.on('will-download', onDownload);
-  ses.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (details, callback) => {
-    const headers = details.requestHeaders || {};
-    for (const key of Object.keys(headers)) {
-      if (key.toLowerCase() === 'user-agent') headers[key] = HONEST_UA;
-    }
-    callback({ requestHeaders: headers });
-  });
+  setupSession(ses, 'normal');
   registerIpc();
+  const netReady = network.init({
+    setupSession,
+    onChange: () => { scheduleState(); broadcastConfig(); }
+  });
 
   createWindow();
   if (config.get().sidebarOpen) { sidebarOpen = true; createSidebar(); }
@@ -1295,9 +1746,19 @@ async function start() {
   }).then(scheduleState);
   // Widevine (Netflix & Co.) wird beim ersten Start im Hintergrund nachgeladen.
   const widevineReady = initWidevine();
+  // Erweiterungen laden, bevor die ersten Tabs öffnen.
+  const extReady = extensions.init({
+    createTab: (details) => {
+      const tab = createTab((details && details.url) || NEWTAB, { activate: !details || details.active !== false, user: true });
+      return tab.wc;
+    },
+    selectTab: (wc) => { const t = tabByWc(wc); if (t) activateTab(t.id); },
+    removeTab: (wc) => { const t = tabByWc(wc); if (t) closeTab(t.id); },
+    getWindow: () => win
+  }).then(() => { scheduleState(); broadcastConfig(); });
   await Promise.race([
-    Promise.all([blockerReady, widevineReady]),
-    new Promise((r) => setTimeout(r, 3000))
+    Promise.all([blockerReady, widevineReady, netReady, extReady]),
+    new Promise((r) => setTimeout(r, 4000))
   ]);
   updater.init(() => { scheduleState(); broadcastConfig(); });
 
@@ -1305,6 +1766,15 @@ async function start() {
   restoreTabs();
   layout();
   scheduleState();
+  setInterval(() => { autoPark(); scheduleState(); }, 5 * 60 * 1000);
+  setTimeout(autoPark, 60 * 1000);
+
+  if (process.argv.includes('--katti-selbsttest')) {
+    require('./selftest').run(selftestApi()).catch((err) => {
+      console.error('SELBSTTEST ABSTURZ', err);
+      app.exit(1);
+    });
+  }
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -1344,6 +1814,9 @@ if (!app.requestSingleInstanceLock()) {
     saveWindowState();
     saveSessionNow();
     config.saveNow();
+    history.saveNow();
+    tabcare.saveNow();
+    network.stopTor();
   });
 
   app.on('window-all-closed', () => app.quit());

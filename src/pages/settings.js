@@ -189,6 +189,52 @@
     $('#wvstatus').textContent = wv[w.state] || '';
   }
 
+  function renderTidy() {
+    const range = $('#budget');
+    if (document.activeElement !== range) range.value = cfg.tabBudget || 10;
+    $('#budgetlabel').textContent = `Ab ${range.value} Tabs wird Katti nervös.`;
+    $('#sleep').value = String(cfg.sleepHours || 6);
+    $('#autokorb').value = String(cfg.autoKorbHours || 0);
+    const st = cfg.stats || {};
+    $('#tidystats').textContent = `Bisher: ${st.treats || 0} 🐟 · Rang ${st.rank || 'Kätzchen'}${st.streak ? ` · ${st.streak} Tage Serie 🔥` : ''}.`;
+  }
+
+  function renderNet() {
+    const n = cfg.net || {};
+    const p = n.proxy || {};
+    const editing = document.activeElement && $('#proxybox').contains(document.activeElement);
+    $('#netmode').value = p.mode === 'proxy' ? 'proxy' : 'direkt';
+    $('#proxybox').hidden = $('#netmode').value !== 'proxy';
+    if (!editing) {
+      $('#ptype').value = p.type || 'socks5';
+      $('#phost').value = p.host || '';
+      $('#pport').value = p.port || '';
+      $('#puser').value = p.user || '';
+      $('#ppass').value = '';
+      $('#ppass').placeholder = p.hasPass ? '•••••••• (gespeichert)' : 'optional';
+    }
+    const dns = $('#dns');
+    if (!dns.options.length) {
+      for (const d of n.dnsProviders || []) {
+        const o = document.createElement('option');
+        o.value = d.id; o.textContent = d.name;
+        dns.appendChild(o);
+      }
+    }
+    dns.value = n.dns || 'aus';
+    const t = n.tor || {};
+    const texts = {
+      aus: t.available ? 'Bereit – startet, sobald du einen Tor-Tab öffnest.' : 'In dieser Version nicht enthalten.',
+      startet: `Verbindet … ${t.progress || 0} %`,
+      bereit: 'Verbunden.',
+      fehler: 'Fehler: ' + (t.error || 'unbekannt'),
+      fehlt: 'In dieser Version nicht enthalten.'
+    };
+    $('#torstatus').textContent = texts[t.state] || '';
+    $('#tortab').disabled = !t.available;
+    $('#iptor').disabled = !t.available;
+  }
+
   function renderAbout() {
     const v = cfg.versions || {};
     $('#about').textContent = `Katti ${v.katti || ''} · Chromium ${v.chrome || ''} · Electron ${v.electron || ''}`;
@@ -213,6 +259,8 @@
     renderLinks();
     renderPerms();
     renderUpdates();
+    renderTidy();
+    renderNet();
     renderAbout();
   }
 
@@ -228,6 +276,52 @@
   $('#sidebarwidth').addEventListener('input', (e) => { $('#widthlabel').textContent = `${e.target.value} Pixel`; });
   $('#sidebarwidth').addEventListener('change', (e) => save({ sidebarWidth: Number(e.target.value) }));
   $('#restart').addEventListener('click', () => katti.restart());
+  $('#budget').addEventListener('input', (e) => { $('#budgetlabel').textContent = `Ab ${e.target.value} Tabs wird Katti nervös.`; });
+  $('#budget').addEventListener('change', (e) => save({ tabBudget: Number(e.target.value) }));
+  $('#sleep').addEventListener('change', (e) => save({ sleepHours: Number(e.target.value) }));
+  $('#autokorb').addEventListener('change', (e) => save({ autoKorbHours: Number(e.target.value) }));
+
+  async function saveNet(patch) {
+    const next = await katti.setNetwork(patch);
+    if (next) { cfg = next; render(); }
+  }
+  $('#netmode').addEventListener('change', (e) => {
+    $('#proxybox').hidden = e.target.value !== 'proxy';
+    if (e.target.value === 'direkt') saveNet({ mode: 'direkt' });
+  });
+  $('#psave').addEventListener('click', () => {
+    const patch = {
+      mode: 'proxy',
+      type: $('#ptype').value,
+      host: $('#phost').value,
+      port: Number($('#pport').value),
+      user: $('#puser').value
+    };
+    if ($('#ppass').value) patch.pass = $('#ppass').value;
+    if (!patch.user) patch.pass = '';
+    $('#ipresult').textContent = 'Gespeichert – prüf am besten gleich deine IP.';
+    saveNet(patch);
+  });
+  $('#dns').addEventListener('change', (e) => saveNet({ dns: e.target.value }));
+
+  async function ipCheck(kind) {
+    $('#ipresult').textContent = kind === 'tor' ? 'Frage über Tor nach … (kann dauern)' : 'Frage nach …';
+    if (kind === 'tor') {
+      let st = await katti.torStart();
+      for (let i = 0; i < 120 && st && st.state === 'startet'; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        st = await katti.torState();
+        $('#ipresult').textContent = `Tor verbindet … ${st.progress || 0} %`;
+      }
+    }
+    const r = await katti.ipCheck(kind);
+    $('#ipresult').textContent = r && r.ok
+      ? `${kind === 'tor' ? 'Über Tor' : 'Normal'}: ${r.ip}${r.land ? ' · ' + [r.stadt, r.land].filter(Boolean).join(', ') : ''}${r.anbieter ? ' · ' + r.anbieter : ''}`
+      : 'Prüfung fehlgeschlagen: ' + ((r && r.error) || 'keine Verbindung');
+  }
+  $('#ipnormal').addEventListener('click', () => ipCheck('normal'));
+  $('#iptor').addEventListener('click', () => ipCheck('tor'));
+  $('#tortab').addEventListener('click', () => katti.torTab());
   $('#updcheck').addEventListener('click', () => katti.checkUpdates());
   $('#updapply').addEventListener('click', () => katti.applyUpdate());
 

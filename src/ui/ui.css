@@ -197,6 +197,7 @@ body.fullscreen #tabstrip { padding-left: 8px; }
 }
 #siteicon { color: var(--muted); flex: none; }
 #siteicon.insecure { color: var(--accent-2); }
+#siteicon.privat, #siteicon.tor { color: #c3a6ff; }
 #siteicon.katti svg { stroke: none; }
 
 #address {
@@ -338,3 +339,104 @@ body.fullscreen #tabstrip { padding-left: 8px; }
   from { background-position: -40% 0; }
   to { background-position: 140% 0; }
 }
+
+/* ── Katti-Maskottchen ──────────────────────── */
+.mascot {
+  -webkit-app-region: no-drag;
+  position: relative;
+  width: 34px; height: 34px;
+  margin: 0 0 1px 2px;
+  display: grid; place-items: center;
+  border: 0; border-radius: 10px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 0.12s, transform 0.2s;
+}
+.mascot:hover { background: var(--hover); transform: translateY(-1px); }
+.mascot svg { width: 24px; height: 24px; stroke: none; }
+.mascot .count {
+  position: absolute; right: -2px; top: 1px;
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px;
+  background: #e8452a; color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
+}
+.mascot.l2 svg { animation: wiggle 1.6s ease-in-out infinite; }
+.mascot.l3 svg { animation: wiggle 0.5s ease-in-out infinite; }
+@keyframes wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-9deg); }
+  75% { transform: rotate(9deg); }
+}
+
+/* ── Private und Tor-Tabs ───────────────────── */
+.tab.privat, .tab.tor { box-shadow: inset 0 2px 0 #a879ff; }
+.tab.tor { box-shadow: inset 0 2px 0 #7d4cdb; }
+.tab.privat.active { background: #2a2438; }
+.tab.tor.active { background: #2b2140; }
+body.privat #navbar, body.privat #findbar, body.privat #searchbar { background: #2a2438; }
+body.tor #navbar, body.tor #findbar, body.tor #searchbar { background: #2b2140; }
+body.privat #addressform:focus-within, body.tor #addressform:focus-within { border-color: rgba(168, 121, 255, 0.7); box-shadow: 0 0 0 3px rgba(168, 121, 255, 0.18); }
+.tab-icon .kind { color: #c3a6ff; }
+
+/* ── Schlafende Tabs ────────────────────────── */
+.tab.sleeping:not(.active) { opacity: 0.55; }
+.tab.sleeping:not(.active) .tab-title::after { content: ' 💤'; }
+
+/* ── Korb & Erweiterungen in der Leiste ─────── */
+.korb { position: relative; width: auto; min-width: 32px; padding: 0 6px; display: flex; gap: 3px; color: var(--muted); }
+.korb:hover { color: var(--text); }
+browser-action-list { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+browser-action-list:empty { display: none; }
+
+/* ── Katti-Hinweis ──────────────────────────── */
+#kattibar {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 42px;
+  padding: 4px 8px 6px 14px;
+  background: linear-gradient(90deg, rgba(255, 154, 60, 0.16), rgba(255, 154, 60, 0.04));
+  border-top: 1px solid rgba(255, 154, 60, 0.18);
+  font-size: 13px;
+}
+#kattibar .cat svg { width: 26px; height: 26px; stroke: none; }
+#kattitext { flex: 1; min-width: 0; line-height: 1.35; }
+#kattiactions { display: flex; gap: 6px; }
+.kbtn {
+  -webkit-app-region: no-drag;
+  height: 28px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: transparent; color: var(--text);
+  font-size: 12.5px; white-space: nowrap; cursor: pointer;
+}
+.kbtn:hover { background: var(--hover); }
+.kbtn.primary { background: var(--accent); border-color: var(--accent); color: #1a1208; font-weight: 600; }
+.kbtn.primary:hover { background: var(--accent-2); }
+
+/* ── Aufräumrunde ───────────────────────────── */
+#roundbar {
+  display: flex; align-items: center; gap: 10px;
+  height: 46px;
+  padding: 0 10px 2px 14px;
+  background: linear-gradient(90deg, rgba(120, 200, 140, 0.14), rgba(120, 200, 140, 0.04));
+  border-top: 1px solid rgba(120, 200, 140, 0.2);
+  font-size: 13px;
+}
+.round-title { font-weight: 700; white-space: nowrap; }
+.round-pos { color: var(--text); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.round-age { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.round-spacer { flex: 1; }
+.round-treats { color: var(--accent-2); font-weight: 600; white-space: nowrap; }
+.rbtn {
+  -webkit-app-region: no-drag;
+  height: 30px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 15px;
+  background: var(--nav); color: var(--text);
+  font-size: 12.5px; white-space: nowrap; cursor: pointer;
+}
+.rbtn:hover { background: #2a2a35; }
+.rbtn small { color: var(--accent-2); font-size: 11px; }
+.rbtn.primary { background: #3d8c55; border-color: #3d8c55; color: #fff; font-weight: 600; }
+.rbtn.primary small { color: #e7ffe9; }
+.rbtn.primary:hover { background: #47a062; }
+.rbtn.ghost { background: transparent; color: var(--muted); }

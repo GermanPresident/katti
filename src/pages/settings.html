@@ -65,6 +65,72 @@
     </section>
 
     <section class="card">
+      <h2>Aufräumen mit Katti 🐾</h2>
+      <p class="text">Katti zeigt oben neben dem Plus, wie es ihr mit deinen Tabs geht. Wird es zu viel, schlägt sie eine Aufräumrunde vor – jeder erledigte Tab bringt ein 🐟. <span id="tidystats"></span></p>
+      <label class="line">
+        <span class="label">Tab-Budget <small id="budgetlabel">Ab so vielen Tabs wird Katti nervös.</small></span>
+        <input id="budget" type="range" min="3" max="30" step="1">
+      </label>
+      <label class="line">
+        <span class="label">Tabs schlafen ein nach <small>Lange nicht angeschaute Tabs werden blass und bekommen ein 💤.</small></span>
+        <select id="sleep" class="field narrow">
+          <option value="2">2 Stunden</option>
+          <option value="6">6 Stunden</option>
+          <option value="12">12 Stunden</option>
+          <option value="24">1 Tag</option>
+        </select>
+      </label>
+      <label class="line">
+        <span class="label">Schlafende Tabs automatisch in den Korb <small>Nichts geht verloren – alles landet im Korb.</small></span>
+        <select id="autokorb" class="field narrow">
+          <option value="0">Nie</option>
+          <option value="24">nach 1 Tag</option>
+          <option value="48">nach 2 Tagen</option>
+          <option value="72">nach 3 Tagen</option>
+          <option value="168">nach 1 Woche</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>VPN, Tor &amp; Verbindung</h2>
+      <div class="line">
+        <span class="label">Verbindung für normale Tabs</span>
+        <select id="netmode" class="field narrow">
+          <option value="direkt">Direkt (ohne VPN)</option>
+          <option value="proxy">Über VPN-Proxy</option>
+        </select>
+      </div>
+      <div id="proxybox" class="proxybox" hidden>
+        <p class="text small">Trag hier den Proxy deines VPN-Anbieters ein (steht meist in dessen Hilfe unter „SOCKS5“ oder „HTTPS-Proxy“). SOCKS5 klappt nur ohne Passwort, bei HTTP/HTTPS-Proxys auch mit Benutzername und Passwort.</p>
+        <div class="grid2">
+          <label>Art<select id="ptype" class="field"><option value="socks5">SOCKS5</option><option value="https">HTTPS</option><option value="http">HTTP</option></select></label>
+          <label>Server<input id="phost" class="field" type="text" spellcheck="false" placeholder="z. B. 10.64.0.1"></label>
+          <label>Port<input id="pport" class="field" type="number" min="1" max="65535" placeholder="1080"></label>
+          <label>Benutzer<input id="puser" class="field" type="text" spellcheck="false" autocomplete="off" placeholder="optional"></label>
+          <label>Passwort<input id="ppass" class="field" type="password" autocomplete="new-password" placeholder="optional"></label>
+        </div>
+        <div class="actions" style="margin-top:10px"><button id="psave" class="btn primary small">Speichern &amp; verbinden</button></div>
+      </div>
+      <label class="line">
+        <span class="label">Sicheres DNS <small>Fragt Adressen verschlüsselt ab, statt beim Router.</small></span>
+        <select id="dns" class="field narrow"></select>
+      </label>
+      <div class="line">
+        <span class="label">Deine IP-Adresse <small id="ipresult">Zeigt, mit welcher Adresse dich Webseiten sehen.</small></span>
+        <span class="actions">
+          <button id="ipnormal" class="btn small">Normal prüfen</button>
+          <button id="iptor" class="btn small">Über Tor prüfen</button>
+        </span>
+      </div>
+      <div class="line">
+        <span class="label">Tor 🧅 <small id="torstatus"></small></span>
+        <span class="actions"><button id="tortab" class="btn small primary">Tor-Tab öffnen</button></span>
+      </div>
+      <p class="text small">Private Tabs (<kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>N</kbd>) speichern nichts. Tor-Tabs (<kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>N</kbd>) gehen zusätzlich anonym über das Tor-Netz – kostenlos, aber langsamer. Ein VPN für den ganzen Computer ersetzt das nicht.</p>
+    </section>
+
+    <section class="card">
       <h2>KI-Seitenleiste</h2>
       <p class="text">Öffnet sich rechts neben der Webseite, mit dem Knopf „Claude“ oder <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>K</kbd>.</p>
       <label class="line">
@@ -132,6 +198,10 @@
         <dt><kbd>Strg</kbd>+<kbd>F</kbd></dt><dd>Auf der Seite suchen</dd>
         <dt><kbd>Strg</kbd>+<kbd>D</kbd></dt><dd>Seite zu Schnellzugriffen</dd>
         <dt><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>K</kbd></dt><dd>Claude-Seitenleiste</dd>
+        <dt><kbd>Strg</kbd>+<kbd>H</kbd></dt><dd>Verlauf</dd>
+        <dt><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>N</kbd></dt><dd>Privater Tab</dd>
+        <dt><kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>N</kbd></dt><dd>Tor-Tab</dd>
+        <dt><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>A</kbd></dt><dd>Aufräumrunde mit Katti</dd>
         <dt><kbd>Strg</kbd>+<kbd>Tab</kbd></dt><dd>Nächster Tab</dd>
         <dt><kbd>Strg</kbd>+<kbd>1</kbd> … <kbd>9</kbd></dt><dd>Zu Tab springen</dd>
         <dt><kbd>Strg</kbd>+<kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd></dt><dd>Zoom</dd>
