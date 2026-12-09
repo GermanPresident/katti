@@ -296,7 +296,14 @@ async function call(nameOfCall, payload) {
   touch();
   const id = ++serial;
   return new Promise((resolve, reject) => {
-    jobs.set(id, { resolve, reject });
+    // Notbremse: nichts darf ewig hängen (das erste Mal dauert wegen des Downloads länger).
+    const timer = setTimeout(() => {
+      if (jobs.delete(id)) reject(new Error('Der Übersetzer antwortet nicht'));
+    }, 10 * 60 * 1000);
+    jobs.set(id, {
+      resolve: (v) => { clearTimeout(timer); resolve(v); },
+      reject: (e) => { clearTimeout(timer); reject(e); }
+    });
     win.webContents.send('uebersetzer:auftrag', { id, name: nameOfCall, payload });
   }).finally(touch);
 }

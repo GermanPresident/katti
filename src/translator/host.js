@@ -18,17 +18,24 @@ class KattiBacking extends TranslatorBacking {
 }
 
 let translator = null;
+const pending = new Set(); // laufende Aufträge – bei einem Absturz des Rechenkerns alle beantworten
+
+function fail(err) {
+  const msg = 'Übersetzer-Fehler: ' + String((err && err.message) || err);
+  console.error(msg);
+  for (const id of pending) api.antwort({ id, error: msg });
+  pending.clear();
+  translator = null; // beim nächsten Mal frisch starten
+}
+
 function getTranslator() {
   if (!translator) {
     const cores = navigator.hardwareConcurrency || 2;
-    const options = {
-      workers: cores >= 8 ? 2 : 1,
-      batchSize: 8,
-      downloadTimeout: 0,
-      pivotLanguage: 'en',
-      onerror: (err) => console.error('Übersetzer-Fehler:', err && err.message)
-    };
-    translator = new BatchTranslator(options, new KattiBacking(options));
+    // Achtung: diese Einstellungen gehen per postMessage an den Worker – keine Funktionen hinein.
+    const options = { workers: cores >= 8 ? 2 : 1, batchSize: 8, downloadTimeout: 0, pivotLanguage: 'en' };
+    const backing = new KattiBacking(options);
+    backing.onerror = fail;
+    translator = new BatchTranslator({ ...options, onerror: fail }, backing);
   }
   return translator;
 }
@@ -66,13 +73,14 @@ async function uebersetzen({ from, to, items }) {
 const AUFGABEN = { erkennen, uebersetzen };
 
 api.beiAuftrag(async ({ id, name, payload }) => {
+  pending.add(id);
   try {
     const fn = AUFGABEN[name];
     if (!fn) throw new Error('Unbekannte Aufgabe ' + name);
     const result = await fn(payload || {});
-    api.antwort({ id, result });
+    if (pending.delete(id)) api.antwort({ id, result });
   } catch (err) {
-    api.antwort({ id, error: String((err && err.message) || err) });
+    if (pending.delete(id)) api.antwort({ id, error: String((err && err.message) || err) });
   }
 });
 api.bereit();

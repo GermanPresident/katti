@@ -482,6 +482,7 @@ if (/^(https?|file):$/.test(location.protocol)) {
     if (!job || !units.length) return;
     job.total += units.length;
     job.queue.push(...byDistance(units));
+    report({ phase: 'arbeitet' });
     runQueue();
   }
 
