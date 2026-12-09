@@ -10,6 +10,8 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Werbeblocker** (EasyList-Filter über den Ghostery-Adblocker) mit Zähler im Schild.
 - **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol. Startet ein angeklicktes Video nicht, drückt Katti nach ein paar Sekunden selbst auf Abspielen und lädt notfalls einmal neu.
 - **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
+- **Seiten übersetzen** mit einem Klick auf **文A** in der Adressleiste (`Strg+Umschalt+U`). Die Übersetzung läuft auf deinem Rechner, mit derselben Technik wie in Firefox. Der Seitentext geht an niemanden. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) aus Mozillas öffentlichem Modell-Verzeichnis. Links und Knöpfe der Seite funktionieren danach weiter, nachgeladener Text wird mitübersetzt. Ein zweiter Klick zeigt wieder das Original. Mit Rechtsklick wählst du die Ausgangssprache von Hand oder öffnest die Seite in Google Translate.
+- **Man sieht, welcher Tab Ton macht:** Spielt ein Tab etwas ab, hüpfen in ihm kleine orange Balken und oben am Tab leuchtet eine Linie. Ein Klick darauf schaltet ihn stumm. Spielt ein Tab im Hintergrund, zeigt die Leiste oben rechts, welcher es ist. Ein Klick führt hin, ein Klick auf den Lautsprecher macht ihn stumm. Im Tab-Menü gibt es zusätzlich „Alle anderen Tabs stummschalten“.
 - **Verlauf** mit Suche, Tagesgruppen und „Zuletzt geschlossen“ (`Strg+H`, Mac `⌘Y`). Die Adressleiste ergänzt beim Tippen Seiten, die du oft besuchst.
 - **Tabs bleiben im Gedächtnis:** Beim nächsten Start sind alle Tabs wieder da. Sie laden erst, wenn du sie anklickst. Tabs, die lange niemand angesehen hat, schlafen (💤) und sparen Speicher.
 - **Katti gegen Tab-Chaos:** Das Katzen-Maskottchen oben zählt deine Tabs und wird bei zu vielen immer zerzauster. Dann schlägt Katti eine **Aufräumrunde** vor (`Strg+Umschalt+A`): Tab für Tab entscheidest du „Erledigt“, „In den Korb“ oder „Behalten“. Jeder erledigte Tab bringt ein 🐟-Leckerli, mit genug Leckerlis steigst du vom Kätzchen bis zur Legendären Katzenkönigin auf. Tabs für später kommen in den **Katzenkorb** statt offen zu bleiben. Das Tab-Limit und wann alte Tabs von selbst in den Korb wandern, stellst du in den Einstellungen ein.
@@ -83,6 +85,7 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 | `Strg+Umschalt+N` | Privater Tab |
 | `Alt+Umschalt+N` (Mac: `⌥⌘N`) | Tor-Tab |
 | `Strg+Umschalt+A` | Aufräumrunde mit Katti |
+| `Strg+Umschalt+U` | Seite übersetzen / Original |
 | `Strg+Tab` / `Strg+1…9` | Tabs wechseln |
 | `Strg + / − / 0` | Zoom |
 | `Alt+←` / `Alt+→` (Mac: `⌘[` / `⌘]`) | Zurück / Vorwärts |
@@ -101,7 +104,7 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 
 - `src/main.js`: das Herz (Fenster, Tabs, Menüs, Kürzel)
 - `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/updater.js`: Updates
-- `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
+- `src/translate.js` + `src/translator/`: Übersetzen (Bergamot) · `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
 - `src/selftest.js`: Selbsttest, der bei jeder Änderung auf GitHub den echten Browser durchprobiert
 - `src/ui/`: die Leiste oben · `src/pages/`: Startseite, Einstellungen, Fehlerseite
 - `build/`: App-Symbole und die castLabs-Signatur-Schritte
