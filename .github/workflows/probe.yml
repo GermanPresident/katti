@@ -1,0 +1,37 @@
+name: Probe
+on:
+  push:
+    branches: [probe]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in https://bergamot.s3.amazonaws.com/models/index.json https://storage.googleapis.com/bergamot-models-sandbox/0.3.3/registry.json; do
+            echo "== $u"; curl -s -m 30 -o /tmp/r.json -w "%{http_code} %{size_download}\n" "$u"
+            python3 - <<'PY'
+          import json
+          try:
+              d = json.load(open('/tmp/r.json'))
+          except Exception as e:
+              print('kein JSON', e); raise SystemExit
+          if isinstance(d, dict) and 'models' in d:
+              ms = d['models']; print('models', len(ms)); print(json.dumps(ms[0])[:900]); print(sorted({m.get('from','?')+'-'+m.get('to','?') for m in ms}))
+          elif isinstance(d, dict):
+              print('keys', list(d)[:80]); k=list(d)[0]; print(json.dumps(d[k])[:900])
+          PY
+          done
+          echo "== Mozilla Remote Settings"
+          curl -s -m 30 -o /tmp/rs.json -w "%{http_code} %{size_download}\n" "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records"
+          python3 - <<'PY'
+          import json, collections
+          d = json.load(open('/tmp/rs.json'))['data']
+          print('records', len(d))
+          print(json.dumps(d[0])[:1200])
+          pairs = collections.defaultdict(set)
+          for r in d:
+              pairs[(r.get('fromLang'), r.get('toLang'))].add((r.get('version'), r.get('filter_expression','')[:40]))
+          print(sorted(pairs.keys()))
+          PY
+          curl -s -m 30 "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-wasm/records" | head -c 1500; echo
+          curl -s -m 30 "https://firefox.settings.services.mozilla.com/v1/" | head -c 600; echo
