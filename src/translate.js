@@ -357,7 +357,12 @@ function init(h) {
   ipcMain.handle('uebersetzer:verzeichnis', async (e) => (fromTranslator(e) ? getRegistry() : []));
   ipcMain.handle('uebersetzer:datei', async (e, url, hash) => {
     if (!fromTranslator(e)) throw new Error('Nicht erlaubt');
-    return getFile(String(url), String(hash || ''));
+    try {
+      return await getFile(String(url), String(hash || ''));
+    } catch (err) {
+      console.error('[Katti] Sprachpaket laden:', url, err && err.message);
+      throw err;
+    }
   });
 }
 

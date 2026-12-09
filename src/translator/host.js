@@ -80,7 +80,9 @@ api.beiAuftrag(async ({ id, name, payload }) => {
     const result = await fn(payload || {});
     if (pending.delete(id)) api.antwort({ id, result });
   } catch (err) {
-    if (pending.delete(id)) api.antwort({ id, error: String((err && err.message) || err) });
+    let msg = String((err && err.message) || err);
+    for (let c = err && err.cause, i = 0; c && i < 3; c = c.cause, i++) msg += ' – ' + String(c.message || c);
+    if (pending.delete(id)) api.antwort({ id, error: msg });
   }
 });
 api.bereit();

@@ -105,10 +105,3 @@ jobs:
           grep -q "SELBSTTEST BEENDET" selbsttest-5.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
 
-      - name: Fehlersuche – Übersetzen mit älteren Sprachpaketen
-        if: always()
-        continue-on-error: true
-        run: |
-          set +e
-          rm -rf ~/.config/Katti/sprachpakete
-          KATTI_MODELL_MAX=1 xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --neues 2>&1 | grep -v "^SCREENSHOT " | grep -E "SELBSTTEST (✓|✗) Übersetzen|SELBSTTEST Info|FERTIG"
