@@ -7,7 +7,13 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Suchen direkt in der Adressleiste**, ohne Umweg über die Google-Seite.
 - **Katti-Suche:** Standard ist **Google pur**, also Google-Treffer ohne KI-Übersicht, Shopping- und Video-Kästen. Auf jeder Ergebnisseite wiederholst du dieselbe Suche mit einem Klick bei **Brave** oder **Mojeek** (beide mit eigenem, von Google unabhängigem Index).
 - **Kürzel:** `!b` Brave · `!s` Startpage · `!m` Mojeek · `!d` DuckDuckGo · `!yt` YouTube · `!w` Wikipedia · `!maps` Karte · `!gg` normales Google.
-- **Werbeblocker** (EasyList-Filter über den Ghostery-Adblocker) mit Zähler im Schild.
+- **Werbeblocker** mit Zähler im Schild. Er nutzt dieselben Filterlisten wie uBlock Origin (uBlock-Filter, Badware, Privacy, Quick-Fixes) plus EasyList und EasyPrivacy, über den Ghostery-Adblocker.
+- **Pop-up-Schutz:**
+  - Werbe-Fenster und Werbe-Tabs blockiert Katti nach den Pop-up-Regeln aus uBlock Origin und EasyList.
+  - Fenster, die ohne Klick aufgehen wollen, blockiert Katti immer.
+  - Auf Seiten, die besonders nerven, gibt es den **strengen Schutz**. Dann öffnen sich nur noch Links, die du selbst anklickst, und die Seite kann dich nicht heimlich woandershin umleiten. Katti schlägt ihn von selbst vor, wenn eine Seite es mehrfach versucht. Ein- und ausschalten kannst du ihn über das Schild oder über den Hinweis „Pop-up blockiert“.
+  - Im strengen Schutz können Formulare, die auf eine andere Seite schicken (z. B. Anmeldungen), hängen bleiben. Dann schalte ihn für diese Seite wieder aus.
+  - uBlock Origin selbst läuft in Katti nicht. Die klassische Version gibt es im Chrome Web Store nicht mehr, und uBlock Origin Lite braucht eine Chrome-Schnittstelle (declarativeNetRequest), die Electron nicht hat.
 - **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol. Startet ein angeklicktes Video nicht, drückt Katti nach ein paar Sekunden selbst auf Abspielen und lädt notfalls einmal neu.
 - **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
 - **Seiten übersetzen** mit einem Klick auf **文A** in der Adressleiste (`Strg+Umschalt+U`). Die Übersetzung läuft auf deinem Rechner, mit derselben Technik wie in Firefox. Der Seitentext geht an niemanden. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) aus Mozillas öffentlichem Modell-Verzeichnis. Links und Knöpfe der Seite funktionieren danach weiter, nachgeladener Text wird mitübersetzt. Ein zweiter Klick zeigt wieder das Original. Mit Rechtsklick wählst du die Ausgangssprache von Hand oder öffnest die Seite in Google Translate.
@@ -103,7 +109,7 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 ## Wo liegt was?
 
 - `src/main.js`: das Herz (Fenster, Tabs, Menüs, Kürzel)
-- `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/updater.js`: Updates
+- `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/popups.js`: Pop-up-Schutz · `src/updater.js`: Updates
 - `src/translate.js` + `src/translator/`: Übersetzen (Bergamot) · `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
 - `src/selftest.js`: Selbsttest, der bei jeder Änderung auf GitHub den echten Browser durchprobiert
 - `src/ui/`: die Leiste oben · `src/pages/`: Startseite, Einstellungen, Fehlerseite
