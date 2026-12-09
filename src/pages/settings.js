@@ -260,7 +260,30 @@
     $('#backkey').innerHTML = '<kbd>⌘</kbd>+<kbd>[</kbd>';
   }
 
+  let translateLangs = null;
+  async function renderTranslate() {
+    const sel = $('#translateto');
+    if (!translateLangs) {
+      translateLangs = [];
+      try { translateLangs = await katti.translateLanguages(); } catch { translateLangs = []; }
+      if (!translateLangs.length) translateLangs = [{ code: 'de', name: 'Deutsch' }, { code: 'en', name: 'Englisch' }];
+      sel.textContent = '';
+      for (const l of translateLangs) {
+        const o = document.createElement('option');
+        o.value = l.code; o.textContent = l.name;
+        sel.appendChild(o);
+      }
+    }
+    if (document.activeElement !== sel) sel.value = cfg.translateTo || 'de';
+    const st = cfg.translateStorage || { bytes: 0, files: 0 };
+    $('#translatestorage').textContent = st.files
+      ? `${Math.round(st.bytes / 1e6)} MB auf diesem Rechner`
+      : 'Noch keine – das erste wird beim ersten Übersetzen geladen.';
+    $('#translateclear').disabled = !st.files;
+  }
+
   function render() {
+    renderTranslate().catch(() => {});
     const name = $('#name');
     if (document.activeElement !== name) name.value = cfg.name || '';
     $('#restore').checked = !!cfg.restoreSession;
@@ -290,6 +313,13 @@
   $('#budget').addEventListener('input', (e) => { $('#budgetlabel').textContent = `Ab ${e.target.value} Tabs wird Katti nervös.`; });
   $('#budget').addEventListener('change', (e) => save({ tabBudget: Number(e.target.value) }));
   $('#sleep').addEventListener('change', (e) => save({ sleepHours: Number(e.target.value) }));
+  $('#translateto').addEventListener('change', (e) => save({ translateTo: e.target.value }));
+  $('#translateclear').addEventListener('click', async () => {
+    if (!confirm('Alle geladenen Sprachpakete löschen? Beim nächsten Übersetzen werden sie neu geladen.')) return;
+    const st = await katti.translateClear();
+    cfg.translateStorage = st;
+    renderTranslate().catch(() => {});
+  });
   $('#autokorb').addEventListener('change', (e) => save({ autoKorbHours: Number(e.target.value) }));
 
   async function saveNet(patch) {

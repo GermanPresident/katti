@@ -19,6 +19,7 @@ const history = require('./history');
 const tabcare = require('./tabcare');
 const network = require('./network');
 const extensions = require('./extensions');
+const translate = require('./translate');
 
 // Nur für den Selbsttest: eine YouTube-Attrappe auf dem eigenen Rechner statt der echten Seite.
 if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--yt-attrappe')) {
@@ -46,7 +47,8 @@ const NAG_PAUSE = 10 * 60 * 1000;
 const ROOTS = {
   ui: path.join(__dirname, 'ui'),
   assets: path.join(__dirname, 'assets'),
-  pages: path.join(__dirname, 'pages')
+  pages: path.join(__dirname, 'pages'),
+  uebersetzer: path.join(__dirname, 'gen', 'uebersetzer')
 };
 const TABSTRIP_HEIGHT = 40;
 const COLORS = { page: '#121216', strip: '#17171d', text: '#ece8e1' };
@@ -59,7 +61,8 @@ const MIME = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
-  '.woff2': 'font/woff2'
+  '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm'
 };
 const CSP = [
   "default-src 'self' katti:",
@@ -68,6 +71,15 @@ const CSP = [
   "script-src 'self' katti:",
   "connect-src 'self' katti:",
   "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'"
+].join('; ');
+// Der unsichtbare Übersetzer braucht WebAssembly und Worker, sonst nichts.
+const CSP_TRANSLATOR = [
+  "default-src 'self' katti:",
+  "script-src 'self' katti: 'wasm-unsafe-eval'",
+  "worker-src 'self' katti:",
+  "connect-src 'self' katti:",
   "object-src 'none'",
   "base-uri 'none'"
 ].join('; ');
@@ -214,6 +226,9 @@ async function kattiProtocolHandler(request) {
   } else if (PAGE_FILES[u.hostname]) {
     root = ROOTS.pages;
     if (rel === '/' || rel === '') rel = '/' + PAGE_FILES[u.hostname];
+  } else if (u.hostname === 'uebersetzer') {
+    root = ROOTS.uebersetzer;
+    if (rel === '/' || rel === '') rel = '/index.html';
   } else {
     return new Response('Nicht gefunden', { status: 404 });
   }
@@ -224,7 +239,7 @@ async function kattiProtocolHandler(request) {
     return new Response(body, {
       headers: {
         'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-        'content-security-policy': CSP,
+        'content-security-policy': u.hostname === 'uebersetzer' ? CSP_TRANSLATOR : CSP,
         'cache-control': 'no-cache'
       }
     });
@@ -400,7 +415,7 @@ function wireTab(tab) {
   wc.on('did-start-navigation', (details, legacyUrl, legacyInPlace, legacyMainFrame) => {
     const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : legacyMainFrame;
     const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : legacyInPlace;
-    if (isMain && !same) { tab.blocked = 0; scheduleState(); }
+    if (isMain && !same) { tab.blocked = 0; tab.translate = null; tab.pageLang = ''; scheduleState(); }
   });
   wc.on('did-navigate', (_e, url) => {
     tab.url = url;
@@ -944,6 +959,7 @@ function runAction(action, sourceWc = null) {
     case 'star': toggleStar(); break;
     case 'sidebar': toggleSidebar(); break;
     case 'print': if (target) target.print(); break;
+    case 'translate': if (tab) startTranslate(tab); break;
     case 'zoomin': zoom(tab, 1); break;
     case 'zoomout': zoom(tab, -1); break;
     case 'zoomreset': zoom(tab, 0); break;
@@ -1032,6 +1048,8 @@ function buildAppMenu() {
         { label: 'Neu laden', accelerator: 'CmdOrCtrl+R', click: act('reload') },
         { label: 'Neu laden ohne Zwischenspeicher', accelerator: 'CmdOrCtrl+Shift+R', click: act('hardreload') },
         SEP,
+        { label: 'Seite übersetzen', accelerator: 'CmdOrCtrl+Shift+U', click: act('translate') },
+        SEP,
         { label: 'Vergrößern', accelerator: 'CmdOrCtrl+Plus', click: act('zoomin') },
         { label: 'Verkleinern', accelerator: 'CmdOrCtrl+-', click: act('zoomout') },
         { label: 'Originalgröße', accelerator: 'CmdOrCtrl+0', click: act('zoomreset') },
@@ -1090,6 +1108,7 @@ function showAppMenu(x, y) {
       ]
     },
     { label: 'Drucken …', accelerator: 'CmdOrCtrl+P', click: () => runAction('print') },
+    { label: 'Seite übersetzen', accelerator: 'CmdOrCtrl+Shift+U', click: () => runAction('translate') },
     SEP,
     { label: 'KI-Seitenleiste', type: 'checkbox', checked: sidebarOpen, accelerator: 'CmdOrCtrl+Shift+K', click: () => runAction('sidebar') },
     { label: 'Vollbild', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => runAction('fullscreen') },
@@ -1100,6 +1119,30 @@ function showAppMenu(x, y) {
     SEP,
     { label: 'Katti beenden', click: () => app.quit() }
   ], x, y);
+}
+
+function muteOthers(id) {
+  for (const t of tabs.values()) {
+    if (t.id !== id && alive(t) && t.audible) t.wc.setAudioMuted(true);
+  }
+  scheduleState();
+}
+
+// Menü am Ton-Knopf: alle Tabs, die gerade Ton machen.
+function showSoundMenu() {
+  const playing = order.map((x) => tabs.get(x)).filter((t) => alive(t) && (t.audible || t.wc.isAudioMuted()));
+  if (!playing.length) return;
+  const short = (s, n = 40) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+  const items = [];
+  for (const t of playing) {
+    const muted = t.wc.isAudioMuted();
+    items.push(
+      { label: (muted ? '🔇 ' : '🔊 ') + short(t.wc.getTitle() || currentUrl(t) || 'Tab'), click: () => activateTab(t.id) },
+      { label: muted ? '      Ton wieder an' : '      Stummschalten', click: () => { if (alive(t)) { t.wc.setAudioMuted(!muted); scheduleState(); } } }
+    );
+  }
+  items.push(SEP, { label: 'Alle stummschalten', click: () => { for (const t of playing) if (alive(t)) t.wc.setAudioMuted(true); scheduleState(); } });
+  popupMenu(items);
 }
 
 function showTabMenu(id) {
@@ -1113,6 +1156,7 @@ function showTabMenu(id) {
     { label: 'Neu laden', click: () => { if (tab.pendingUrl) activateTab(id); else if (alive(tab)) tab.wc.reload(); } },
     { label: 'Duplizieren', click: () => createTab(currentUrl(tab) || NEWTAB, { afterId: id, kind: tab.kind, user: true }) },
     { label: muted ? 'Ton wieder an' : 'Stummschalten', click: () => { if (alive(tab)) { tab.wc.setAudioMuted(!muted); scheduleState(); } } },
+    { label: 'Alle anderen Tabs stummschalten', enabled: order.some((x) => x !== id && alive(tabs.get(x)) && tabs.get(x).audible), click: () => muteOthers(id) },
     SEP,
     { label: 'In den Korb legen 🧺', enabled: tab.kind === 'normal', click: () => putInKorb(id) },
     SEP,
@@ -1181,6 +1225,15 @@ function showContextMenu(wc, p, tab) {
       { label: 'Neu laden', click: () => wc.reload() },
       SEP
     );
+    if (tab && /^(https?|file):/i.test(currentUrl(tab) || '')) {
+      const tr = tab.translate;
+      items.push(
+        tr && tr.phase !== 'fehler' && tr.phase !== 'gleich'
+          ? { label: 'Original anzeigen', click: () => startTranslate(tab) }
+          : { label: `Seite auf ${translate.name(translateTarget())} übersetzen`, click: () => startTranslate(tab) },
+        SEP
+      );
+    }
   }
   const extItems = extensions.contextMenuItems(wc, p);
   if (extItems.length) items.push(SEP, ...extItems, SEP);
@@ -1311,6 +1364,84 @@ function tabFavicon(t, url) {
   return t.favicon || null;
 }
 
+// ── Übersetzen ──────────────────────────────────────────────
+function translateTarget() {
+  return translate.normalizeLang(config.get().translateTo) || 'de';
+}
+
+function translateState(t) {
+  const url = currentUrl(t);
+  const possible = /^(https?|file):/i.test(url || '');
+  const to = translateTarget();
+  const tr = t.translate || null;
+  const dl = translate.status().download;
+  return {
+    possible,
+    to,
+    toName: translate.name(to),
+    pageLang: t.pageLang || '',
+    pageLangName: t.pageLang ? translate.name(t.pageLang) : '',
+    offer: possible && !!t.pageLang && t.pageLang !== to && !tr,
+    phase: tr ? tr.phase : 'aus',
+    from: tr ? tr.from : '',
+    fromName: tr && tr.from ? translate.name(tr.from) : '',
+    done: tr ? tr.done : 0,
+    total: tr ? tr.total : 0,
+    error: tr ? tr.error || '' : '',
+    download: tr && dl ? Math.round((dl.received / Math.max(1, dl.total)) * 100) : null
+  };
+}
+
+function startTranslate(tab, from) {
+  if (!alive(tab)) return;
+  const url = currentUrl(tab);
+  if (!/^(https?|file):/i.test(url || '')) return;
+  if (tab.translate && ['fertig', 'arbeitet', 'erkennen', 'start'].includes(tab.translate.phase)) {
+    // Zweiter Klick: Original wiederherstellen.
+    tab.translate = null;
+    tab.wc.reload();
+    scheduleState();
+    return;
+  }
+  tab.translate = { phase: 'start', from: from || '', done: 0, total: 0 };
+  tab.wc.send('katti:uebersetzen', { to: translateTarget(), from: from || '' });
+  scheduleState();
+}
+
+function openInGoogleTranslate(tab) {
+  const url = currentUrl(tab);
+  if (!/^https?:/i.test(url || '')) return;
+  const target = 'https://translate.google.com/translate?sl=auto&tl=' + encodeURIComponent(translateTarget()) +
+    '&hl=de&u=' + encodeURIComponent(url);
+  createTab(target, { afterId: tab.id, kind: tab.kind, user: true });
+}
+
+async function showTranslateMenu() {
+  const tab = active();
+  if (!alive(tab)) return;
+  const tr = tab.translate;
+  const to = translateTarget();
+  let langs = [];
+  try { langs = await translate.languages(); } catch { langs = []; }
+  const common = ['en', 'fr', 'es', 'it', 'nl', 'pl', 'pt', 'ru', 'uk', 'tr', 'ja', 'zh-Hans'];
+  const sources = langs.filter((l) => l.code !== to && common.includes(l.code));
+  popupMenu([
+    tr && tr.phase !== 'fehler'
+      ? { label: 'Original anzeigen', click: () => startTranslate(tab) }
+      : { label: `Nach ${translate.name(to)} übersetzen`, click: () => startTranslate(tab) },
+    {
+      label: 'Ausgangssprache wählen',
+      enabled: !tr || tr.phase === 'fehler' || tr.phase === 'gleich',
+      submenu: sources.length
+        ? sources.map((l) => ({ label: l.name, click: () => { tab.translate = null; startTranslate(tab, l.code); } }))
+        : [{ label: 'Sprachliste nicht erreichbar', enabled: false }]
+    },
+    SEP,
+    { label: 'Mit Google Translate öffnen', enabled: /^https?:/i.test(currentUrl(tab) || ''), click: () => openInGoogleTranslate(tab) },
+    { label: 'Zielsprache ändern …', click: () => openKattiPage(SETTINGS + '#uebersetzen') }
+  ]);
+}
+
 function buildState() {
   const cfg = config.get();
   const t = active();
@@ -1346,7 +1477,8 @@ function buildState() {
       search: search.matchSearchUrl(url),
       zoom: alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100,
       tabKind: t.kind,
-      wcId: alive(t) ? t.wc.id : null
+      wcId: alive(t) ? t.wc.id : null,
+      translate: translateState(t)
     } : null,
     mascot: tabcare.mood(normalTabs().length, budget()),
     korbCount: tabcare.list().length,
@@ -1447,6 +1579,7 @@ function sanitizePatch(patch) {
   if (Number.isFinite(patch.tabBudget)) out.tabBudget = Math.max(3, Math.min(50, Math.round(patch.tabBudget)));
   if ([0, 24, 48, 72, 168].includes(patch.autoKorbHours)) out.autoKorbHours = patch.autoKorbHours;
   if ([2, 6, 12, 24].includes(patch.sleepHours)) out.sleepHours = patch.sleepHours;
+  if (typeof patch.translateTo === 'string' && translate.LANGUAGE_NAMES[translate.normalizeLang(patch.translateTo)]) out.translateTo = translate.normalizeLang(patch.translateTo);
   if (typeof patch.restoreSession === 'boolean') out.restoreSession = patch.restoreSession;
   if (typeof patch.sidebarUrl === 'string') {
     const u = normalizeLinkUrl(patch.sidebarUrl);
@@ -1498,6 +1631,8 @@ function pageConfig() {
     tabBudget: budget(),
     autoKorbHours: Number(c.autoKorbHours) || 0,
     sleepHours: sleepHours(),
+    translateTo: translateTarget(),
+    translateStorage: translate.storageInfo(),
     net: network.status(),
     stats: tabcare.stats(),
     mood: tabcare.mood(normalTabs().length, budget()),
@@ -1534,6 +1669,9 @@ function registerIpc() {
   onUI('ui:close-tab', (id) => closeTab(id));
   onUI('ui:activate', (id) => activateTab(id));
   onUI('ui:tab-menu', (id) => showTabMenu(id));
+  onUI('ui:sound-menu', () => showSoundMenu());
+  onUI('ui:translate', () => startTranslate(active()));
+  onUI('ui:translate-menu', () => { showTranslateMenu().catch(() => {}); });
   onUI('ui:mute', (id) => {
     const t = tabs.get(id);
     if (alive(t)) { t.wc.setAudioMuted(!t.wc.isAudioMuted()); scheduleState(); }
@@ -1587,6 +1725,51 @@ function registerIpc() {
 
   // YouTube-Blocker (aus dem Tab-Vorlader)
   ipcMain.on('yt:enabled', (e) => { e.returnValue = config.get().youtubeAdblock !== false; });
+  // Übersetzen: Nachrichten aus dem Tab (nur Hauptseite, keine eingebetteten Rahmen)
+  const fromTabMain = (e) => {
+    const t = tabByWc(e.sender);
+    if (!t || e.sender.isDestroyed()) return null;
+    if (e.senderFrame && e.sender.mainFrame && e.senderFrame !== e.sender.mainFrame) return null;
+    return t;
+  };
+  ipcMain.on('uebersetzen:sprache', (e, info) => {
+    const t = fromTabMain(e);
+    if (!t) return;
+    t.pageLang = translate.normalizeLang(info && info.lang);
+    if (t.id === activeId) scheduleState();
+  });
+  ipcMain.on('uebersetzen:stand', (e, info) => {
+    const t = fromTabMain(e);
+    if (!t || !info) return;
+    t.translate = {
+      phase: String(info.phase || ''),
+      from: translate.normalizeLang(info.from),
+      done: Number(info.done) || 0,
+      total: Number(info.total) || 0,
+      error: info.error ? String(info.error).slice(0, 200) : ''
+    };
+    if (t.translate.phase === 'gleich') t.translate = { phase: 'gleich', from: t.translate.from, done: 0, total: 0 };
+    scheduleState();
+  });
+  ipcMain.handle('uebersetzen:erkennen', async (e, info) => {
+    const t = fromTabMain(e);
+    if (!t || !info) return { from: '' };
+    const tr = t.translate;
+    if (tr && tr.from) return { from: tr.from }; // vom Nutzer gewählt
+    try { return await translate.detect(String(info.sample || ''), String(info.lang || '')); } catch { return { from: '' }; }
+  });
+  ipcMain.handle('uebersetzen:stapel', async (e, req) => {
+    const t = fromTabMain(e);
+    if (!t || !req || !Array.isArray(req.items)) return { error: 'Nicht erlaubt' };
+    const items = req.items.slice(0, 40).map((i) => ({ text: String(i && i.text || '').slice(0, 20000), html: !!(i && i.html) }));
+    try {
+      const texts = await translate.translate(translate.normalizeLang(req.from), translate.normalizeLang(req.to), items);
+      return { texts };
+    } catch (err) {
+      return { error: String((err && err.message) || err) };
+    }
+  });
+
   // Hängt ein YouTube-Video, notiert Katti das in einer kleinen Protokolldatei (hilft bei der Fehlersuche).
   ipcMain.on('yt:stall', (e, info) => {
     if (!tabByWc(e.sender)) return;
@@ -1695,6 +1878,8 @@ function registerIpc() {
     return pageConfig();
   });
   onPage('page:dns-test', async () => network.testDoh());
+  onPage('page:translate-languages', async () => { try { return await translate.languages(); } catch { return []; } });
+  onPage('page:translate-clear', async () => translate.clearStorage());
   onPage('page:ip-check', async (tab, kind) => {
     try { return { ok: true, ...(await network.ipInfo(['tor', 'privat'].includes(kind) ? kind : 'normal')) }; }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
@@ -1752,6 +1937,8 @@ function selftestApi() {
     tabcare,
     network,
     extensions,
+    translate,
+    startTranslate,
     config,
     saveAll: () => {
       saveWindowState();
@@ -1793,6 +1980,7 @@ async function start() {
   // Widevine (Netflix & Co.) wird beim ersten Start im Hintergrund nachgeladen.
   const widevineReady = initWidevine();
   // Erweiterungen laden, bevor die ersten Tabs öffnen.
+  translate.init({ registerProtocol, onChange: scheduleState });
   const extReady = extensions.init({
     createTab: (details) => {
       const tab = createTab((details && details.url) || NEWTAB, { activate: !details || details.active !== false, user: true });

@@ -380,6 +380,141 @@ async function ytAttrappe(k) {
   server.close();
 }
 
+// Ton-Anzeige und Übersetzen (eigener Start, damit die großen Sprachpakete nur hier laden).
+async function neueFunktionen(k) {
+  const http = require('http');
+  const pages = {
+    '/ton': `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Tonquelle</title></head><body><h1>Ton</h1>
+<script>
+  const ctx = new AudioContext();
+  const o = ctx.createOscillator(); const g = ctx.createGain(); g.gain.value = 0.2;
+  o.connect(g); g.connect(ctx.destination); o.start();
+  setInterval(() => { document.title = 'Tonquelle ' + ctx.state; }, 500);
+</script></body></html>`,
+    '/englisch': `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weather today</title></head><body>
+<h1 id="h">The weather is nice today</h1>
+<p id="p1">This is a simple sentence about the weather. <a id="link" href="#x">Click here</a> to read more about the forecast for tomorrow.</p>
+<ul><li id="li1">The first item in the list is very important.</li><li id="li2">The second item has <b id="bold">bold words</b> inside the sentence.</li></ul>
+<button id="btn">Save changes</button>
+<p id="codep"><code id="code">const x = 1;</code> is a line of code.</p>
+<div id="later"></div>
+<script>
+  window.__link = 0; window.__btn = 0;
+  document.getElementById('link').addEventListener('click', (e) => { e.preventDefault(); window.__link++; });
+  document.getElementById('btn').addEventListener('click', () => { window.__btn++; });
+  window.addLater = () => { document.getElementById('later').textContent = 'This new text was loaded later by the page.'; };
+</script></body></html>`,
+    '/franzoesisch': `<!doctype html><html><head><meta charset="utf-8"><title>Météo</title></head><body>
+<h1 id="h">Le temps est beau aujourd'hui</h1>
+<p id="p1">Bonjour à tous. Ceci est une phrase simple sur la météo de demain. Il va faire chaud et le soleil va briller toute la journée dans le sud du pays.</p>
+<p>Nous vous souhaitons une très bonne semaine et beaucoup de plaisir avec la lecture de ce petit article.</p>
+</body></html>`
+  };
+  const server = http.createServer((req, res) => {
+    const body = pages[req.url.split('?')[0]];
+    if (!body) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const ui = k.win().webContents;
+  const tabEl = (id) => js(ui, `(() => { const el = document.querySelector('.tab[data-id="${id}"]'); return el ? el.className : ''; })()`);
+
+  // ── Ton ──
+  const ton = k.createTab(base + '/ton', { activate: true });
+  await settle(ton.wc);
+  const audible = await waitFor(() => ton.audible, 10000);
+  ok(audible, 'Ton: Katti merkt, dass der Tab Ton spielt', await js(ton.wc, 'document.title'));
+  await sleep(300);
+  ok(/audible/.test(await tabEl(ton.id)), 'Ton: Tab zeigt hüpfende Balken', await tabEl(ton.id));
+  const other = k.createTab('katti://neuer-tab/', { activate: true });
+  await settle(other.wc);
+  await sleep(400);
+  const chip = await js(ui, "(() => { const c = document.querySelector('#soundchip'); return { shown: !c.hidden, title: document.querySelector('#soundtitle').textContent }; })()");
+  ok(chip.shown && /Tonquelle/.test(chip.title), 'Ton: Leiste zeigt, welcher Hintergrund-Tab spielt', JSON.stringify(chip));
+  await shotAll('15-ton', k);
+  await js(ui, "document.querySelector('#soundmute').click(), true");
+  await waitFor(() => ton.wc.isAudioMuted(), 3000);
+  await sleep(300);
+  ok(ton.wc.isAudioMuted() && /muted/.test(await tabEl(ton.id)), 'Ton: Stumm-Knopf in der Leiste schaltet den Tab stumm', await tabEl(ton.id));
+  ok(await js(ui, "document.querySelector('#soundchip').hidden"), 'Ton: Anzeige verschwindet, wenn stumm');
+  await js(ui, `document.querySelector('.tab[data-id="${ton.id}"] .tab-audio').click(), true`);
+  await waitFor(() => !ton.wc.isAudioMuted(), 3000);
+  ok(!ton.wc.isAudioMuted(), 'Ton: Klick auf den Lautsprecher im Tab schaltet Ton wieder an');
+  k.closeTab(ton.id);
+  k.closeTab(other.id);
+
+  // ── Übersetzen ──
+  try {
+    const reg = await k.translate.getRegistry();
+    const pick = (a, b) => { const m = reg.find((x) => x.from === a && x.to === b); return m ? `${a}→${b} v${m.version} (${Object.keys(m.files).join(',')})` : `${a}→${b} fehlt`; };
+    console.log('SELBSTTEST Info: Sprachpakete', reg.length, '·', pick('en', 'de'), '·', pick('fr', 'en'), '·', pick('de', 'en'));
+  } catch (err) {
+    ok(false, 'Übersetzen: Verzeichnis der Sprachpakete laden', err.message);
+  }
+  const en = k.createTab(base + '/englisch', { activate: true });
+  await settle(en.wc);
+  await sleep(500);
+  const before = k.buildState().active.translate;
+  ok(before && before.offer && before.pageLang === 'en', 'Übersetzen: Knopf bietet sich bei englischer Seite an', JSON.stringify(before));
+  ok(!(await js(ui, "document.querySelector('#translate').hidden")), 'Übersetzen: Knopf ist in der Adressleiste zu sehen');
+  const started = Date.now();
+  await js(ui, "document.querySelector('#translate').click(), true");
+  await waitFor(() => en.translate && ['fertig', 'fehler'].includes(en.translate.phase), 240000, 500);
+  const secs = Math.round((Date.now() - started) / 100) / 10;
+  ok(en.translate && en.translate.phase === 'fertig', 'Übersetzen: englische Seite fertig übersetzt', `${secs} s · ${JSON.stringify(en.translate)}`);
+  const after = await js(en.wc, `({
+    h: document.getElementById('h').textContent,
+    p: document.getElementById('p1').textContent,
+    li2: document.getElementById('li2').textContent,
+    link: document.getElementById('link') ? document.getElementById('link').textContent : null,
+    linkInP: !!document.querySelector('#p1 #link'),
+    bold: !!document.querySelector('#li2 #bold'),
+    btn: document.getElementById('btn').textContent,
+    code: document.getElementById('code').textContent
+  })`);
+  console.log('SELBSTTEST Info: Übersetzung', JSON.stringify(after));
+  const german = /\b(der|die|das|und|ist|ein|eine|einen|zu|über|für|morgen|hier|heute|Wetter|Liste|Satz|Element|Punkt|Änderungen|speichern)\b/i;
+  ok(german.test(after.h) && german.test(after.p), 'Übersetzen: Text ist jetzt Deutsch', after.h + ' | ' + after.p);
+  ok(after.linkInP && after.link && !/^Click here$/.test(after.link), 'Übersetzen: Link bleibt derselbe und ist mitübersetzt', after.link);
+  ok(after.bold, 'Übersetzen: Hervorhebung bleibt erhalten', after.li2);
+  ok(after.code === 'const x = 1;', 'Übersetzen: Programmcode bleibt unverändert', after.code);
+  ok(!/^Save changes$/.test(after.btn.trim()), 'Übersetzen: Knopf-Beschriftung übersetzt', after.btn);
+  await js(en.wc, "document.getElementById('link').click(); document.getElementById('btn').click(); true");
+  const clicks = await js(en.wc, '({ link: window.__link, btn: window.__btn })');
+  ok(clicks.link === 1 && clicks.btn === 1, 'Übersetzen: Links und Knöpfe der Seite funktionieren weiter', JSON.stringify(clicks));
+  await js(en.wc, 'window.addLater(), true');
+  await waitFor(async () => german.test(await js(en.wc, "document.getElementById('later').textContent")), 15000);
+  const later = await js(en.wc, "document.getElementById('later').textContent");
+  ok(german.test(later), 'Übersetzen: später nachgeladener Text wird mitübersetzt', later);
+  await sleep(300);
+  ok(await js(ui, "document.querySelector('#translate').classList.contains('done')"), 'Übersetzen: Knopf zeigt „übersetzt“');
+  await shotAll('16-uebersetzt', k);
+  const st = k.translate.storageInfo();
+  ok(st.files >= 3, 'Übersetzen: Sprachpaket liegt auf dem Rechner', `${st.files} Dateien, ${Math.round(st.bytes / 1e6)} MB`);
+  // Zweiter Klick: Original
+  await js(ui, "document.querySelector('#translate').click(), true");
+  await sleep(500);
+  await settle(en.wc);
+  await sleep(500);
+  const orig = await js(en.wc, "document.getElementById('h').textContent");
+  ok(orig === 'The weather is nice today', 'Übersetzen: zweiter Klick zeigt das Original', orig);
+  k.closeTab(en.id);
+
+  // Französisch ohne Sprachangabe: Katti erkennt die Sprache selbst und übersetzt über Englisch.
+  const fr = k.createTab(base + '/franzoesisch', { activate: true });
+  await settle(fr.wc);
+  const t2 = Date.now();
+  k.startTranslate(fr);
+  await waitFor(() => fr.translate && ['fertig', 'fehler'].includes(fr.translate.phase), 240000, 500);
+  const frText = await js(fr.wc, "document.getElementById('h').textContent + ' | ' + document.getElementById('p1').textContent");
+  ok(fr.translate && fr.translate.phase === 'fertig' && fr.translate.from === 'fr', 'Übersetzen: Französisch erkannt und übersetzt', `${Math.round((Date.now() - t2) / 1000)} s · ${JSON.stringify(fr.translate)}`);
+  ok(german.test(frText), 'Übersetzen: französischer Text ist jetzt Deutsch', frText);
+  k.closeTab(fr.id);
+  server.close();
+}
+
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
@@ -387,6 +522,7 @@ async function run(k) {
   }, 9 * 60 * 1000);
   try {
     if (process.argv.includes('--yt-attrappe')) await ytAttrappe(k);
+    else if (process.argv.includes('--neues')) await neueFunktionen(k);
     else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {

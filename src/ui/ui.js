@@ -11,6 +11,7 @@
     stop: '<path d="M6 6l12 12M18 6L6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    translate: '<path d="M4 5h9"/><path d="M8.5 3v2"/><path d="M11 5c-.9 4-3.4 7-7 8.5"/><path d="M6 8.5c1.2 2 3 3.5 5.2 4.3"/><path d="M13 21l4-9 4 9"/><path d="M14.4 18h5.2"/>',
     star: '<path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/>',
     shield: '<path d="M12 3l7.5 3v5.6c0 4.5-3.1 8.2-7.5 9.6-4.4-1.4-7.5-5.1-7.5-9.6V6z"/>',
     shieldOff: '<path d="M12 3l7.5 3v5.6c0 4.5-3.1 8.2-7.5 9.6-4.4-1.4-7.5-5.1-7.5-9.6V6z"/><path d="M4 4l16 16"/>',
@@ -155,13 +156,20 @@
       if (titleEl.textContent !== t.title) titleEl.textContent = t.title;
       setTabIcon(el, t);
       const audio = el.querySelector('.tab-audio');
-      const showAudio = t.audible || t.muted;
+      const playing = !!t.audible && !t.muted;
+      const showAudio = playing || t.muted;
       audio.hidden = !showAudio;
+      el.classList.toggle('audible', playing);
+      el.classList.toggle('muted', !!t.muted);
       if (showAudio) {
-        const name = t.muted ? 'speakerOff' : 'speaker';
-        if (audio.dataset.icon !== name) { audio.innerHTML = icon(name); audio.dataset.icon = name; }
-        audio.classList.toggle('muted', t.muted);
-        audio.title = t.muted ? 'Ton wieder an' : 'Stumm schalten';
+        // Spielt: hüpfende Balken. Stumm: durchgestrichener Lautsprecher.
+        const name = t.muted ? 'muted' : 'eq';
+        if (audio.dataset.icon !== name) {
+          audio.innerHTML = t.muted ? icon('speakerOff') : '<span class="eq"><i></i><i></i><i></i></span>';
+          audio.dataset.icon = name;
+        }
+        audio.classList.toggle('muted', !!t.muted);
+        audio.title = t.muted ? 'Stumm – klicken für Ton' : 'Spielt Ton – klicken zum Stummschalten';
       }
       if (tabsBox.children[i] !== el) tabsBox.insertBefore(el, tabsBox.children[i] || null);
     });
@@ -236,6 +244,9 @@
   $('#forward').addEventListener('click', () => api.forward());
   $('#reload').addEventListener('click', () => (state && state.active && state.active.loading ? api.stop() : api.reload()));
   $('#star').addEventListener('click', () => api.star());
+  $('#translate').querySelector('.ico').innerHTML = icon('translate');
+  $('#translate').addEventListener('click', () => api.translate());
+  $('#translate').addEventListener('contextmenu', (e) => { e.preventDefault(); api.translateMenu(); });
   $('#zoom').addEventListener('click', () => api.zoomReset());
   $('#ki').addEventListener('click', () => api.toggleSidebar());
   $('#shield').addEventListener('click', (e) => {
@@ -352,6 +363,56 @@
   dl.addEventListener('click', () => { if (currentDownload) api.openDownload(currentDownload.id); });
 
   // ── Gesamtzustand ─────────────────────────────
+  // ── Ton-Anzeige in der Leiste: welcher Tab im Hintergrund spielt ──
+  let soundTabs = [];
+  function renderSound(s) {
+    soundTabs = s.tabs.filter((t) => t.audible && !t.muted && t.id !== s.activeId);
+    const chip = $('#soundchip');
+    chip.hidden = soundTabs.length === 0;
+    if (!soundTabs.length) return;
+    const first = soundTabs[0];
+    setTabIcon(chip, first);
+    $('#soundtitle').textContent = first.title || 'Tab';
+    $('#soundmore').hidden = soundTabs.length < 2;
+    $('#soundmore').textContent = '+' + (soundTabs.length - 1);
+    $('#soundgo').title = soundTabs.length > 1
+      ? `${soundTabs.length} Tabs spielen Ton – klicken: zum ersten, Rechtsklick: alle anzeigen`
+      : `Spielt Ton: ${first.title} – klicken zum Hinwechseln`;
+  }
+  $('#soundgo').addEventListener('click', () => { if (soundTabs[0]) api.activate(soundTabs[0].id); });
+  $('#soundgo').addEventListener('contextmenu', (e) => { e.preventDefault(); api.soundMenu(); });
+  $('#soundmute').innerHTML = icon('speakerOff');
+  $('#soundmute').addEventListener('click', () => { for (const t of soundTabs) api.mute(t.id); });
+
+  // ── Übersetzen-Knopf ──
+  function renderTranslate(a) {
+    const btn = $('#translate');
+    const tr = a && a.translate;
+    btn.hidden = !tr || !tr.possible;
+    if (btn.hidden) return;
+    const busy = ['start', 'erkennen', 'arbeitet'].includes(tr.phase);
+    const done = tr.phase === 'fertig';
+    const text = $('#translatetext');
+    btn.classList.toggle('offer', tr.offer);
+    btn.classList.toggle('busy', busy);
+    btn.classList.toggle('done', done);
+    btn.classList.toggle('error', tr.phase === 'fehler');
+    let label = '';
+    if (tr.download !== null && busy) label = `Sprachpaket ${tr.download} %`;
+    else if (busy && tr.total) label = `${Math.min(99, Math.round((tr.done / tr.total) * 100))} %`;
+    else if (busy) label = 'Übersetze …';
+    else if (done) label = tr.toName;
+    text.hidden = !label;
+    text.textContent = label;
+    btn.title = done
+      ? `Übersetzt aus ${tr.fromName || 'der Originalsprache'} – klicken für das Original. Rechtsklick: mehr`
+      : busy ? 'Katti übersetzt die Seite auf deinem Rechner …'
+      : tr.phase === 'fehler' ? `Übersetzen hat nicht geklappt: ${tr.error || 'unbekannter Fehler'} – Rechtsklick für Google Translate`
+      : tr.phase === 'gleich' ? `Die Seite ist schon auf ${tr.toName}.`
+      : tr.offer ? `Diese Seite ist auf ${tr.pageLangName} – klicken zum Übersetzen auf ${tr.toName} (Strg+Umschalt+U)`
+      : `Seite auf ${tr.toName} übersetzen (Strg+Umschalt+U) – Rechtsklick: mehr`;
+  }
+
   function render(s) {
     state = s;
     document.body.classList.toggle('mac', s.platform === 'darwin');
@@ -359,6 +420,8 @@
     document.body.classList.toggle('linux', s.platform === 'linux');
     document.body.classList.toggle('fullscreen', !!s.fullscreen);
     renderTabs(s);
+    renderSound(s);
+    renderTranslate(s.active);
 
     const a = s.active;
     $('#back').disabled = !(a && a.canGoBack);

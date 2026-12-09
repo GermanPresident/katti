@@ -89,3 +89,26 @@ jobs:
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-4.log || exit 1
           grep -q "SELBSTTEST BEENDET" selbsttest-4.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Selbsttest – Ton-Anzeige & Übersetzen
+        if: always()
+        run: |
+          set +e
+          sudo apt-get install -y -qq pulseaudio > /dev/null 2>&1
+          pulseaudio -D --exit-idle-time=-1 2>/dev/null
+          sleep 1
+          pactl load-module module-null-sink sink_name=leise > /dev/null && pactl set-default-sink leise
+          xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --neues 2>&1 | tee selbsttest-5.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-5.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-5.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Fehlersuche – Übersetzen mit älteren Sprachpaketen
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          rm -rf ~/.config/Katti/sprachpakete
+          KATTI_MODELL_MAX=1 xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --neues 2>&1 | grep -v "^SCREENSHOT " | grep -E "SELBSTTEST (✓|✗) Übersetzen|SELBSTTEST Info|FERTIG"

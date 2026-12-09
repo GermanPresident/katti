@@ -27,6 +27,7 @@ const DEFAULTS = {
   tabBudget: 10,
   autoKorbHours: 48,
   sleepHours: 6,
+  translateTo: 'de',
   dns: 'aus',
   dnsCustom: '',
   dnsStrict: true,

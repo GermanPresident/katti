@@ -24,9 +24,14 @@
         <span id="siteicon" aria-hidden="true"></span>
         <input id="address" type="text" spellcheck="false" placeholder="Suchen oder Adresse eingeben" aria-label="Adressleiste">
         <button type="button" id="zoom" class="pill" hidden title="Zoom zurücksetzen"></button>
+        <button type="button" id="translate" class="translate" hidden title="Seite übersetzen (Strg+Umschalt+U)"><span class="ico"></span><span id="translatetext" class="ttext" hidden></span></button>
         <button type="button" id="star" class="icon-btn tiny" title="Zu Schnellzugriffen (Strg+D)"></button>
       </form>
 
+      <div id="soundchip" class="soundchip" hidden>
+        <button id="soundgo" class="soundgo" title=""><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="soundicon" class="tab-icon"></span><span id="soundtitle" class="soundtitle"></span><span id="soundmore" class="soundmore" hidden></span></button>
+        <button id="soundmute" class="soundmute" title="Stummschalten"></button>
+      </div>
       <browser-action-list id="extbar" alignment="bottom right"></browser-action-list>
       <button id="korbbtn" class="icon-btn korb" title="Korb – geparkte Tabs"><span class="ico"></span><span id="korbcount" class="badge"></span></button>
       <button id="update" class="pill update" hidden></button>

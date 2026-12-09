@@ -33,6 +33,8 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
     setNetwork: (patch) => ipcRenderer.invoke('page:net-set', patch),
     ipCheck: (kind) => ipcRenderer.invoke('page:ip-check', kind),
     testDns: () => ipcRenderer.invoke('page:dns-test'),
+    translateLanguages: () => ipcRenderer.invoke('page:translate-languages'),
+    translateClear: () => ipcRenderer.invoke('page:translate-clear'),
     torStart: () => ipcRenderer.invoke('page:tor-start'),
     torState: () => ipcRenderer.invoke('page:tor-state'),
     torTab: () => ipcRenderer.invoke('page:tor-tab')
@@ -274,4 +276,272 @@ if (location.protocol === 'https:' && YT_HOST.test(location.hostname)) {
       ipcRenderer.send('yt:blocked');
     }, (info) => ipcRenderer.send('yt:stall', { ...info, safe }));
   }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Seite übersetzen (Kattis Übersetzer läuft lokal, siehe translate.js)
+//  Übersetzt Textabschnitte. Links, Knöpfe, Bilder und alle anderen Elemente bleiben
+//  dieselben Elemente – nur der Text dazwischen wird ersetzt. So funktionieren Seiten weiter.
+// ─────────────────────────────────────────────────────────────
+if (/^(https?|file):$/.test(location.protocol)) {
+  const SKIP = new Set(['script', 'style', 'noscript', 'template', 'code', 'pre', 'textarea', 'input', 'select',
+    'option', 'svg', 'math', 'canvas', 'iframe', 'object', 'embed', 'video', 'audio', 'kbd', 'samp', 'var', 'head', 'title']);
+  // Elemente, die mitten im Satz stehen dürfen.
+  const PHRASING = new Set(['a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'data', 'dfn', 'em', 'font', 'i', 'ins',
+    'del', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'wbr', 'big', 'tt', 'img']);
+  const VOID = new Set(['br', 'wbr', 'img']);
+  const LETTER = /\p{L}/u;
+
+  const skipCache = new WeakMap();
+  const skipped = (el) => {
+    if (!el) return true;
+    if (skipCache.has(el)) return skipCache.get(el);
+    let result = false;
+    if (SKIP.has(el.localName) || el.isContentEditable || el.getAttribute('translate') === 'no' ||
+        (el.classList && el.classList.contains('notranslate'))) result = true;
+    else if (el.parentElement) result = skipped(el.parentElement);
+    skipCache.set(el, result);
+    return result;
+  };
+
+  const ours = new WeakSet(); // Textknoten, die Katti schon übersetzt hat
+  // Ein Element zählt als „im Satz“, wenn es selbst und alles darin nur Text-Auszeichnung ist.
+  const phrasing = (el) => {
+    if (!PHRASING.has(el.localName) || skipped(el)) return false;
+    for (const d of el.getElementsByTagName('*')) if (!PHRASING.has(d.localName)) return false;
+    return true;
+  };
+  const inRun = (n) => (n.nodeType === 3 ? !ours.has(n) : n.nodeType === 1 && phrasing(n));
+
+  // Abschnitt = Folge von Text und Satz-Elementen zwischen zwei „festen“ Elementen.
+  function unitOf(textNode) {
+    let top = textNode;
+    while (top.parentElement && top.parentElement !== document.body && phrasing(top.parentElement)) top = top.parentElement;
+    const parent = top.parentNode;
+    if (!parent) return null;
+    let first = top;
+    while (first.previousSibling && inRun(first.previousSibling)) first = first.previousSibling;
+    const nodes = [];
+    for (let n = first; n && inRun(n); n = n.nextSibling) nodes.push(n);
+    return nodes.length ? { parent, nodes } : null;
+  }
+
+  function collect(roots) {
+    const list = (Array.isArray(roots) ? roots : [roots]).filter((r) => r && r.isConnected);
+    // Nur die äußersten Bereiche durchsuchen.
+    const tops = list.filter((r) => !list.some((o) => o !== r && o.contains(r)));
+    const units = [];
+    const claimed = new WeakSet();
+    for (const root of tops) collectInto(root, units, claimed);
+    return units;
+  }
+
+  function collectInto(root, units, claimed) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (LETTER.test(n.nodeValue) && !ours.has(n) && !skipped(n.parentElement)
+        ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT)
+    });
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (claimed.has(n)) continue;
+      const u = unitOf(n);
+      if (!u) continue;
+      for (const m of u.nodes) {
+        claimed.add(m);
+        if (m.nodeType === 1) {
+          const inner = document.createTreeWalker(m, NodeFilter.SHOW_TEXT);
+          for (let t = inner.nextNode(); t; t = inner.nextNode()) claimed.add(t);
+        }
+      }
+      units.push(u);
+    }
+  }
+
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+  // Abschnitt als HTML, jedes Element mit einer Nummer, damit es nachher wiedergefunden wird.
+  function serialize(unit) {
+    const ids = [];
+    const walk = (list) => {
+      let html = '';
+      for (const n of list) {
+        if (n.nodeType === 3) { html += esc(n.nodeValue); continue; }
+        if (n.nodeType !== 1) continue;
+        const id = ids.push(n) - 1;
+        const tag = n.localName;
+        if (VOID.has(tag)) html += `<${tag} data-kt="${id}">`;
+        else html += `<${tag} data-kt="${id}">${walk([...n.childNodes])}</${tag}>`;
+      }
+      return html;
+    };
+    return { html: walk(unit.nodes), ids };
+  }
+
+  // Übersetzung einsetzen: vorhandene Elemente wiederverwenden, nur Text neu anlegen.
+  function apply(unit, ids, translated) {
+    const { parent, nodes } = unit;
+    if (!nodes.every((n) => n.parentNode === parent)) return; // Seite hat sich inzwischen geändert
+    const doc = new DOMParser().parseFromString('<body>' + translated + '</body>', 'text/html');
+    const used = new Set();
+    const build = (source) => {
+      const out = [];
+      for (const n of source.childNodes) {
+        if (n.nodeType === 3) {
+          const t = document.createTextNode(n.nodeValue);
+          ours.add(t);
+          out.push(t);
+        } else if (n.nodeType === 1) {
+          const orig = ids[Number(n.getAttribute('data-kt'))];
+          if (orig && !used.has(orig)) {
+            used.add(orig);
+            if (!VOID.has(orig.localName)) orig.replaceChildren(...build(n));
+            out.push(orig);
+          } else if (n.textContent) {
+            const t = document.createTextNode(n.textContent);
+            ours.add(t);
+            out.push(t);
+          }
+        }
+      }
+      return out;
+    };
+    const fresh = build(doc.body);
+    // Was die Übersetzung verschluckt hat (z. B. ein Bild), hinten wieder anhängen.
+    for (const n of nodes) if (n.nodeType === 1 && !used.has(n)) fresh.push(n);
+    const anchor = document.createTextNode('');
+    parent.insertBefore(anchor, nodes[0]);
+    for (const n of nodes) if (!used.has(n) && n.parentNode === parent) n.remove();
+    const frag = document.createDocumentFragment();
+    frag.append(...fresh);
+    parent.insertBefore(frag, anchor);
+    anchor.remove();
+  }
+
+  let job = null; // { from, to, queue, total, doneCount, running, observer }
+
+  const report = (extra) => {
+    if (!job) return;
+    ipcRenderer.send('uebersetzen:stand', { from: job.from, to: job.to, done: job.doneCount, total: job.total, ...extra });
+  };
+
+  // Sichtbares zuerst.
+  function byDistance(units) {
+    const h = window.innerHeight || 800;
+    const range = document.createRange();
+    return units
+      .map((u) => {
+        let d = 1e9;
+        try {
+          range.setStartBefore(u.nodes[0]);
+          range.setEndAfter(u.nodes[u.nodes.length - 1]);
+          const r = range.getBoundingClientRect();
+          if (r.width || r.height) d = r.bottom < 0 ? -r.bottom + h : r.top > h ? r.top - h : 0;
+        } catch (e) { /* egal */ }
+        return { u, d };
+      })
+      .sort((a, b) => a.d - b.d)
+      .map((x) => x.u);
+  }
+
+  async function runQueue() {
+    if (!job || job.running) return;
+    const current = job;
+    current.running = true;
+    try {
+      while (current === job && current.queue.length) {
+        const batch = [];
+        let chars = 0;
+        while (current.queue.length && batch.length < 24 && chars < 5000) {
+          const u = current.queue.shift();
+          if (!u.nodes.every((n) => n.isConnected && n.parentNode === u.parent)) { current.doneCount++; continue; }
+          const s = serialize(u);
+          chars += s.html.length;
+          batch.push({ u, ...s });
+        }
+        if (!batch.length) continue;
+        const res = await ipcRenderer.invoke('uebersetzen:stapel', {
+          from: current.from, to: current.to, items: batch.map((b) => ({ text: b.html, html: true }))
+        });
+        if (current !== job) return;
+        if (!res || res.error) throw new Error((res && res.error) || 'Übersetzung fehlgeschlagen');
+        batch.forEach((b, i) => {
+          try { if (typeof res.texts[i] === 'string') apply(b.u, b.ids, res.texts[i]); } catch (e) { /* diesen Abschnitt lassen */ }
+          current.doneCount++;
+        });
+        if (current.observer) current.observer.takeRecords(); // eigene Änderungen nicht erneut übersetzen
+        report({ phase: 'arbeitet' });
+      }
+      if (current === job) report({ phase: 'fertig' });
+    } catch (err) {
+      if (current === job) report({ phase: 'fehler', error: String((err && err.message) || err) });
+    } finally {
+      current.running = false;
+    }
+  }
+
+  function enqueue(units) {
+    if (!job || !units.length) return;
+    job.total += units.length;
+    job.queue.push(...byDistance(units));
+    runQueue();
+  }
+
+  function sample() {
+    const parts = [];
+    let len = 0;
+    for (const u of collect(document.body)) {
+      const t = u.nodes.map((n) => n.textContent).join('').replace(/\s+/g, ' ').trim();
+      if (t.length < 20) continue;
+      parts.push(t);
+      len += t.length;
+      if (len > 3000) break;
+    }
+    return parts.join('\n').slice(0, 4000);
+  }
+
+  async function start({ to, from }) {
+    if (job || !document.body) return;
+    job = { from: '', to, queue: [], total: 0, doneCount: 0, running: false, observer: null };
+    report({ phase: 'erkennen' });
+    let source = from;
+    if (!source) {
+      const res = await ipcRenderer.invoke('uebersetzen:erkennen', { sample: sample(), lang: document.documentElement.lang || '' });
+      source = res && res.from;
+    }
+    if (!source) { report({ phase: 'fehler', error: 'Sprache der Seite nicht erkannt' }); job = null; return; }
+    job.from = source;
+    if (source === to) { report({ phase: 'gleich' }); job = null; return; }
+    document.documentElement.setAttribute('data-katti-uebersetzt', to);
+    report({ phase: 'arbeitet' });
+    enqueue(collect(document.body));
+    // Nachgeladene Inhalte (Kommentare, endloses Scrollen …) gleich mitübersetzen.
+    let timer = null;
+    const roots = new Set();
+    job.observer = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === 'characterData') {
+          if (ours.has(r.target)) ours.delete(r.target); // Seite hat Text geändert
+          if (r.target.parentNode) roots.add(r.target.parentNode);
+        } else if (r.addedNodes.length) {
+          roots.add(r.target);
+        }
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!job) return;
+        const list = [...roots].filter((n) => n.nodeType === 1 && !skipped(n));
+        roots.clear();
+        enqueue(collect(list));
+      }, 700);
+    });
+    job.observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+
+  ipcRenderer.on('katti:uebersetzen', (_e, opts) => { start(opts || {}).catch(() => {}); });
+
+  // Sprache der Seite melden (für den Übersetzen-Knopf).
+  const tellLang = () => {
+    try { ipcRenderer.send('uebersetzen:sprache', { lang: document.documentElement.lang || '' }); } catch (e) { /* egal */ }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tellLang, { once: true });
+  else tellLang();
 }
