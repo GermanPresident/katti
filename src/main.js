@@ -495,10 +495,13 @@ function toggleSiteSetting(key, site, on) {
 }
 
 // Hat der Nutzer gerade selbst einen Link zu dieser Adresse angeklickt?
+// Ein Klick erlaubt genau ein Öffnen – danach ist er verbraucht.
 function clickedLink(tab, url) {
   const l = tab.lastLink;
   if (!l || Date.now() - l.at > 4000) return false;
-  return l.href === url || (/^https?:/i.test(url) && popups.sameSite(l.href, url));
+  const ok = l.href === url || (/^https?:/i.test(url) && popups.sameSite(l.href, url));
+  if (ok) tab.lastLink = null;
+  return ok;
 }
 
 function popupVerdict(tab, url) {
