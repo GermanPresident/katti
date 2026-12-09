@@ -1,7 +1,8 @@
 'use strict';
 // Seiten übersetzen – direkt auf dem eigenen Rechner.
 // Die Übersetzung läuft mit Bergamot, derselben Technik wie die Übersetzung in Firefox.
-// Die Sprachpakete kommen einmalig von Mozilla und liegen danach im Ordner „sprachpakete“.
+// Die Sprachpakete kommen einmalig aus Mozillas öffentlichem Modell-Verzeichnis
+// (Google Cloud Storage) und liegen danach im Ordner „sprachpakete“.
 // Der Seitentext selbst verlässt den Rechner nie.
 const { app, BrowserWindow, ipcMain, net, session } = require('electron');
 const fs = require('fs');
@@ -9,8 +10,8 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 
-const RECORDS_URL = 'https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models/records';
-const ATTACHMENTS = 'https://firefox-settings-attachments.cdn.mozilla.net/';
+const MODELS_URL = 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/db/models.json';
+const ALLOWED_BASE = 'https://storage.googleapis.com/moz-fx-translations-data--303e-prod-translations-data/';
 const RECORDS_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const IDLE_CLOSE = 5 * 60 * 1000;
 
@@ -61,15 +62,6 @@ function normalizeLang(value) {
 const name = (code) => LANGUAGE_NAMES[code] || code;
 
 // ── Verzeichnis der Sprachpakete (von Mozilla) ────────────────
-function compareVersion(a, b) {
-  const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
-  const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
-  }
-  return 0;
-}
-
 async function loadRecords() {
   if (records) return records;
   const file = path.join(dir(), 'verzeichnis.json');
@@ -77,63 +69,52 @@ async function loadRecords() {
   try {
     const st = fs.statSync(file);
     cached = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (Date.now() - st.mtimeMs < RECORDS_MAX_AGE && Array.isArray(cached)) return (records = cached);
+    if (Date.now() - st.mtimeMs < RECORDS_MAX_AGE && cached && cached.models) return (records = cached);
   } catch { /* noch nichts da */ }
   try {
-    const res = await net.fetch(RECORDS_URL, { cache: 'no-store' });
+    const res = await net.fetch(MODELS_URL, { cache: 'no-store' });
     if (!res.ok) throw new Error('Verzeichnis: HTTP ' + res.status);
-    const data = (await res.json()).data;
-    if (!Array.isArray(data) || !data.length) throw new Error('Verzeichnis leer');
+    const data = await res.json();
+    if (!data || !data.models || typeof data.models !== 'object') throw new Error('Verzeichnis leer');
     fs.mkdirSync(dir(), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(data));
     return (records = data);
   } catch (err) {
-    if (Array.isArray(cached)) return (records = cached);
+    if (cached && cached.models) return (records = cached);
     throw new Error('Die Liste der Sprachpakete ist gerade nicht erreichbar. Bist du online?');
   }
 }
 
-// Pro Sprachrichtung das neueste vollständige Paket. Pakete, die Mozilla nur
-// für Test-Kanäle freigibt, nimmt Katti nur, wenn es nichts anderes gibt.
-function buildRegistry(list, maxMajor) {
-  const groups = new Map();
-  for (const r of list) {
-    if (!r || !r.fromLang || !r.toLang || !r.fileType || !r.attachment || !r.attachment.location) continue;
-    const key = `${r.fromLang}|${r.toLang}|${r.version}`;
-    if (!groups.has(key)) {
-      groups.set(key, { from: r.fromLang, to: r.toLang, version: String(r.version || '0'), test: false, files: {} });
+// Pro Sprachrichtung das freigegebene Paket (so wie es Firefox ausliefert).
+// Gibt es keins, nimmt Katti das erste Versuchsmodell.
+function buildRegistry(data) {
+  const base = String(data.baseUrl || '').replace(/\/+$/, '') + '/';
+  if (!base.startsWith(ALLOWED_BASE)) return [];
+  const PART = { model: 'model', lexicalShortlist: 'lex', vocab: 'vocab', srcVocab: 'srcvocab', trgVocab: 'trgvocab' };
+  const out = [];
+  for (const list of Object.values(data.models || {})) {
+    if (!Array.isArray(list) || !list.length) continue;
+    const entry = list.find((m) => m && m.releaseStatus === 'Release') || list[0];
+    if (!entry || !entry.files) continue;
+    const files = {};
+    for (const [key, f] of Object.entries(entry.files)) {
+      if (!PART[key] || !f || !f.path) continue;
+      files[PART[key]] = { name: base + String(f.path).replace(/^\/+/, ''), size: f.uncompressedSize || 0, expectedSha256Hash: f.uncompressedHash || '' };
     }
-    const g = groups.get(key);
-    if (/channel|nightly|beta/i.test(r.filter_expression || '')) g.test = true;
-    g.files[r.fileType] = {
-      name: ATTACHMENTS + r.attachment.location,
-      size: r.attachment.size || 0,
-      expectedSha256Hash: r.attachment.hash || ''
-    };
+    if (!files.model || !files.lex || !(files.vocab || (files.srcvocab && files.trgvocab))) continue;
+    out.push({
+      from: normalizeLang(entry.sourceLanguage),
+      to: normalizeLang(entry.targetLanguage),
+      version: String(entry.architecture || '') + (entry.releaseStatus === 'Release' ? '' : ' (Versuch)'),
+      files
+    });
   }
-  const best = new Map();
-  for (const g of groups.values()) {
-    const f = g.files;
-    if (!f.model || !f.lex || !(f.vocab || (f.srcvocab && f.trgvocab))) continue;
-    if (maxMajor && (parseInt(g.version, 10) || 0) > maxMajor) continue;
-    const key = g.from + '|' + g.to;
-    const cur = best.get(key);
-    const better = !cur || (cur.test && !g.test) || (cur.test === g.test && compareVersion(g.version, cur.version) > 0);
-    if (better) best.set(key, g);
-  }
-  return [...best.values()].map((g) => ({
-    from: g.from,
-    to: g.to,
-    version: g.version,
-    files: Object.fromEntries(['model', 'lex', 'vocab', 'srcvocab', 'trgvocab'].filter((k) => g.files[k]).map((k) => [k, g.files[k]]))
-  }));
+  return out;
 }
 
 async function getRegistry() {
   if (registry) return registry;
-  const list = await loadRecords();
-  const maxMajor = parseInt(process.env.KATTI_MODELL_MAX || '', 10) || 0;
-  registry = buildRegistry(list, maxMajor);
+  registry = buildRegistry(await loadRecords());
   return registry;
 }
 
@@ -167,7 +148,7 @@ async function fetchFile(url, hash) {
     const buf = await fs.promises.readFile(target);
     if (!hash || sha256(buf) === safe) return buf;
   } catch { /* noch nicht geladen */ }
-  if (!String(url).startsWith(ATTACHMENTS)) throw new Error('Unbekannte Quelle für Sprachpaket');
+  if (!String(url).startsWith(ALLOWED_BASE)) throw new Error('Unbekannte Quelle für Sprachpaket');
 
   const res = await net.fetch(url);
   if (!res.ok) throw new Error('Sprachpaket: HTTP ' + res.status);
@@ -195,9 +176,8 @@ async function fetchFile(url, hash) {
     hooks.onChange();
   }
   let buf = Buffer.concat(chunks);
-  const rawHash = sha256(buf);
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
-  if (hash && rawHash !== safe && sha256(buf) !== safe) throw new Error('Sprachpaket beschädigt (Prüfsumme passt nicht)');
+  if (hash && sha256(buf) !== safe) throw new Error('Sprachpaket beschädigt (Prüfsumme passt nicht)');
   fs.mkdirSync(dir(), { recursive: true });
   const tmp = target + '.tmp';
   await fs.promises.writeFile(tmp, buf);
