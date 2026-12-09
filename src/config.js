@@ -28,6 +28,8 @@ const DEFAULTS = {
   autoKorbHours: 48,
   sleepHours: 6,
   translateTo: 'de',
+  strictSites: [],
+  popupAllowSites: [],
   dns: 'aus',
   dnsCustom: '',
   dnsStrict: true,

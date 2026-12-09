@@ -249,6 +249,10 @@
   $('#translate').addEventListener('contextmenu', (e) => { e.preventDefault(); api.translateMenu(); });
   $('#zoom').addEventListener('click', () => api.zoomReset());
   $('#ki').addEventListener('click', () => api.toggleSidebar());
+  $('#popupchip').addEventListener('click', () => {
+    const r = $('#popupchip').getBoundingClientRect();
+    api.popupMenu(r.left, r.bottom + 4);
+  });
   $('#shield').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     api.adblockMenu(r.left, r.bottom + 4);
@@ -413,6 +417,16 @@
       : `Seite auf ${tr.toName} übersetzen (Strg+Umschalt+U) – Rechtsklick: mehr`;
   }
 
+  // ── Hinweis „Pop-up blockiert“ ──
+  function renderPopup(a) {
+    const chip = $('#popupchip');
+    const p = a && a.popup;
+    chip.hidden = !p || !p.recent;
+    if (chip.hidden) return;
+    chip.textContent = p.blocked > 1 ? `🚫 ${p.blocked} Pop-ups blockiert` : '🚫 Pop-up blockiert';
+    chip.title = `Blockiert: ${p.lastHost}${p.strict ? ' (strenger Schutz)' : ''} – klicken für mehr`;
+  }
+
   function render(s) {
     state = s;
     document.body.classList.toggle('mac', s.platform === 'darwin');
@@ -422,6 +436,7 @@
     renderTabs(s);
     renderSound(s);
     renderTranslate(s.active);
+    renderPopup(s.active);
 
     const a = s.active;
     $('#back').disabled = !(a && a.canGoBack);

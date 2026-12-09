@@ -492,3 +492,15 @@ browser-action-list { display: flex; align-items: center; gap: 2px; -webkit-app-
 .rbtn.primary small { color: #e7ffe9; }
 .rbtn.primary:hover { background: #47a062; }
 .rbtn.ghost { background: transparent; color: var(--muted); }
+
+/* Hinweis „Pop-up blockiert“ neben dem Schild */
+.popupchip {
+  -webkit-app-region: no-drag;
+  height: 28px; flex: none; padding: 0 11px;
+  border: 1px solid rgba(255, 122, 107, 0.45); border-radius: 999px;
+  background: rgba(255, 122, 107, 0.14); color: var(--text);
+  font: inherit; font-size: 12px; white-space: nowrap;
+  animation: popin 0.25s ease-out;
+}
+.popupchip:hover { background: rgba(255, 122, 107, 0.24); }
+@keyframes popin { from { transform: scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }

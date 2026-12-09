@@ -546,3 +546,54 @@ if (/^(https?|file):$/.test(location.protocol)) {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tellLang, { once: true });
   else tellLang();
 }
+
+// ─────────────────────────────────────────────────────────────
+//  Pop-up-Schutz (Gegenstück in main.js und popups.js)
+// ─────────────────────────────────────────────────────────────
+if (/^https?:$/.test(location.protocol)) {
+  let protect = false;
+  try { protect = ipcRenderer.sendSync('popup:schutz', location.href) === true; } catch (e) { protect = false; }
+
+  // Merken, welchen Link du wirklich angeklickt hast – nur der darf beim strengen Schutz aufgehen.
+  const linkClick = (e) => {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+    for (const el of path) {
+      if (el && el.tagName === 'A' && el.href) {
+        try { ipcRenderer.sendSync('klick:link', String(el.href)); } catch (err) { /* egal */ }
+        return;
+      }
+    }
+  };
+  window.addEventListener('click', linkClick, true);
+  window.addEventListener('auxclick', linkClick, true);
+
+  // Fenster, die ohne Klick aufgehen wollen (z. B. per Zeitschalter), blockiert Katti – wie Chrome.
+  if (protect) {
+    const noClickPopups = () => {
+      if (window.__kattiPopup) return;
+      try { Object.defineProperty(window, '__kattiPopup', { value: true }); } catch (e) { /* egal */ }
+      const original = window.open;
+      const open = function open(...args) {
+        try {
+          if (navigator.userActivation && !navigator.userActivation.isActive) {
+            document.documentElement.setAttribute('data-katti-popup', String(args[0] || ''));
+            document.dispatchEvent(new Event('katti-popup-ohne-klick'));
+            return null;
+          }
+        } catch (e) { /* im Zweifel normal öffnen */ }
+        return original.apply(this, args);
+      };
+      try { Object.defineProperty(open, 'toString', { value: () => 'function open() { [native code] }' }); } catch (e) { /* egal */ }
+      window.open = open;
+    };
+    try {
+      if (typeof contextBridge.executeInMainWorld === 'function') contextBridge.executeInMainWorld({ func: noClickPopups });
+      else webFrame.executeJavaScript('(' + noClickPopups.toString() + ')();');
+    } catch (e) { /* egal */ }
+    document.addEventListener('katti-popup-ohne-klick', () => {
+      const url = document.documentElement.getAttribute('data-katti-popup') || '';
+      document.documentElement.removeAttribute('data-katti-popup');
+      ipcRenderer.send('popup:ohne-klick', url);
+    });
+  }
+}

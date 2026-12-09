@@ -519,6 +519,95 @@ async function neueFunktionen(k) {
   server.close();
 }
 
+// Pop-up-Schutz: Werbe-Fenster, strenger Schutz, Umleitungen.
+async function popupTest(k) {
+  const http = require('http');
+  const hits = {};
+  let port = 0;
+  const server = http.createServer((req, res) => {
+    const p = req.url.split('?')[0];
+    hits[p] = (hits[p] || 0) + 1;
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    if (p !== '/start') return res.end(`<!doctype html><title>${p}</title><h1>${p}</h1>`);
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Startseite</title></head><body style="margin:0">
+<button id="werbung" style="position:absolute;left:20px;top:40px;width:220px;height:40px">Video abspielen</button>
+<a id="echt" href="http://localhost:${port}/ziel" target="_blank" style="position:absolute;left:20px;top:110px;font-size:20px">Echter Link</a>
+<button id="umleiten" style="position:absolute;left:20px;top:170px;width:220px;height:40px">Weiter</button>
+<button id="liste" style="position:absolute;left:20px;top:240px;width:220px;height:40px">Liste</button>
+<script>
+  const listHost = new URLSearchParams(location.search).get('liste');
+  document.getElementById('werbung').onclick = () => { window.open('http://localhost:${port}/werbung'); };
+  document.getElementById('umleiten').onclick = () => { location.href = 'http://localhost:${port}/fremd'; };
+  document.getElementById('liste').onclick = () => { window.open('https://' + listHost + '/'); };
+  setTimeout(() => { window.__auto = String(window.open('http://localhost:${port}/auto')); }, 800);
+</script></body></html>`);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  port = server.address().port;
+
+  await waitFor(() => k.popups.status().ready, 60000, 500);
+  const st = k.popups.status();
+  ok(st.ready && st.count > 1000, 'Pop-up-Schutz: Regeln wie bei uBlock Origin geladen', `${st.count} Werbe-Domains`);
+  const listHost = k.popups.sampleHost();
+  ok(!!listHost, 'Pop-up-Schutz: Beispiel-Domain aus der Liste', listHost);
+
+  const clickAt = async (wc, sel) => {
+    const r = await js(wc, `(() => { const b = document.querySelector('${sel}').getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+    wc.focus();
+    wc.sendInputEvent({ type: 'mouseMove', x: r.x, y: r.y });
+    wc.sendInputEvent({ type: 'mouseDown', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: r.x, y: r.y, button: 'left', clickCount: 1 });
+    await sleep(1200);
+  };
+  const ui = k.win().webContents;
+  const count = () => k.normalTabs().length;
+
+  const tab = k.createTab(`http://127.0.0.1:${port}/start?liste=${encodeURIComponent(listHost || 'example.invalid')}`, { activate: true });
+  await settle(tab.wc);
+  await sleep(1500);
+  ok(!hits['/auto'] && tab.lastBlocked && tab.lastBlocked.why === 'ohne-klick', 'Pop-up-Schutz: Fenster ohne Klick wird blockiert', JSON.stringify({ hits: hits['/auto'] || 0, last: tab.lastBlocked }));
+  await sleep(200);
+  ok(!(await js(ui, "document.querySelector('#popupchip').hidden")), 'Pop-up-Schutz: Leiste zeigt „Pop-up blockiert“', await js(ui, "document.querySelector('#popupchip').textContent"));
+
+  let before = count();
+  await clickAt(tab.wc, '#werbung');
+  ok(hits['/werbung'] === 1 && count() === before + 1, 'Pop-up-Schutz: normales Fenster nach Klick geht auf (ohne strengen Schutz)', `${hits['/werbung'] || 0} Aufrufe`);
+  for (const t of k.normalTabs()) if (t !== tab && /\/werbung$/.test(t.wc.getURL())) k.closeTab(t.id);
+  k.activateTab(tab.id);
+  await sleep(500);
+
+  before = count();
+  await clickAt(tab.wc, '#liste');
+  ok(count() === before && tab.lastBlocked && tab.lastBlocked.why === 'liste', 'Pop-up-Schutz: Werbe-Domain aus der Liste wird blockiert', JSON.stringify(tab.lastBlocked));
+  await sleep(300);
+  const banner = k.buildState().banner;
+  ok(banner && banner.kind === 'popup', 'Pop-up-Schutz: Katti schlägt den strengen Schutz vor', banner && banner.text);
+  await shotAll('17-popup-vorschlag', k);
+  const pressed = await js(ui, "(() => { const b = [...document.querySelectorAll('#kattibar button')].find((x) => /Streng/.test(x.textContent)); if (b) b.click(); return !!b; })()");
+  await sleep(400);
+  ok(pressed && (k.config.get().strictSites || []).includes('127.0.0.1'), 'Pop-up-Schutz: strenger Schutz per Klick eingeschaltet', JSON.stringify(k.config.get().strictSites));
+
+  before = count();
+  await clickAt(tab.wc, '#werbung');
+  ok(hits['/werbung'] === 1 && count() === before && tab.lastBlocked.why === 'streng', 'Strenger Schutz: Werbe-Fenster nach Klick blockiert', JSON.stringify(tab.lastBlocked));
+  await clickAt(tab.wc, '#echt');
+  ok(hits['/ziel'] === 1 && count() === before + 1, 'Strenger Schutz: echter Link öffnet sich weiter', `${hits['/ziel'] || 0} Aufrufe`);
+  for (const t of k.normalTabs()) if (t !== tab && /\/ziel$/.test(t.wc.getURL())) k.closeTab(t.id);
+  k.activateTab(tab.id);
+  await sleep(500);
+  await clickAt(tab.wc, '#umleiten');
+  await sleep(800);
+  ok(!hits['/fremd'] && /\/start/.test(tab.wc.getURL()) && tab.lastBlocked.why === 'umleitung', 'Strenger Schutz: heimliche Umleitung blockiert', tab.wc.getURL());
+  await shotAll('18-strenger-schutz', k);
+
+  k.config.set({ strictSites: [], popupAllowSites: ['127.0.0.1'] });
+  before = count();
+  await clickAt(tab.wc, '#werbung');
+  ok(hits['/werbung'] === 2, 'Pop-up-Schutz: „Pop-ups erlauben“ wirkt', `${hits['/werbung']} Aufrufe`);
+  k.config.set({ popupAllowSites: [] });
+  server.close();
+}
+
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
@@ -527,6 +616,7 @@ async function run(k) {
   try {
     if (process.argv.includes('--yt-attrappe')) await ytAttrappe(k);
     else if (process.argv.includes('--neues')) await neueFunktionen(k);
+    else if (process.argv.includes('--popups')) await popupTest(k);
     else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {

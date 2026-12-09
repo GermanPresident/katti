@@ -20,6 +20,7 @@ const tabcare = require('./tabcare');
 const network = require('./network');
 const extensions = require('./extensions');
 const translate = require('./translate');
+const popups = require('./popups');
 
 // Nur für den Selbsttest: eine YouTube-Attrappe auf dem eigenen Rechner statt der echten Seite.
 if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--yt-attrappe')) {
@@ -415,7 +416,7 @@ function wireTab(tab) {
   wc.on('did-start-navigation', (details, legacyUrl, legacyInPlace, legacyMainFrame) => {
     const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : legacyMainFrame;
     const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : legacyInPlace;
-    if (isMain && !same) { tab.blocked = 0; tab.translate = null; tab.pageLang = ''; scheduleState(); }
+    if (isMain && !same) { tab.blocked = 0; tab.translate = null; tab.pageLang = ''; tab.popupsBlocked = 0; scheduleState(); }
   });
   wc.on('did-navigate', (_e, url) => {
     tab.url = url;
@@ -464,16 +465,133 @@ function wireTab(tab) {
   wc.on('zoom-changed', (_e, direction) => zoom(tab, direction === 'in' ? 1 : -1));
   wc.on('will-navigate', (e, url) => {
     // Fremde Webseiten dürfen nicht auf Katti-Seiten umleiten.
-    if (String(url).startsWith('katti:') && !(wc.getURL() || '').startsWith('katti:')) e.preventDefault();
+    if (String(url).startsWith('katti:') && !(wc.getURL() || '').startsWith('katti:')) { e.preventDefault(); return; }
+    // Strenger Schutz: Seite darf nicht heimlich auf eine fremde Seite umleiten.
+    const here = currentUrl(tab);
+    if (config.get().adblock && /^https?:/i.test(here || '') && /^https?:/i.test(url) &&
+        siteSetting('strictSites', popups.siteOf(here)) && !popups.sameSite(url, here) && !clickedLink(tab, url)) {
+      e.preventDefault();
+      notePopup(tab, url, 'umleitung');
+    }
   });
   wc.setWindowOpenHandler((details) => handleWindowOpen(tab, details));
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params, tab));
   wc.on('before-input-event', shortcutHandler(wc));
 }
 
+// ── Pop-up-Schutz ────────────────────────────────────────────
+const popupSuggested = new Set();
+let popupTotal = 0;
+
+function siteSetting(key, site) {
+  return (config.get()[key] || []).includes(site);
+}
+
+function toggleSiteSetting(key, site, on) {
+  const list = (config.get()[key] || []).filter((s) => s !== site);
+  if (on) list.push(site);
+  config.set({ [key]: list.slice(-500) });
+  scheduleState();
+}
+
+// Hat der Nutzer gerade selbst einen Link zu dieser Adresse angeklickt?
+function clickedLink(tab, url) {
+  const l = tab.lastLink;
+  if (!l || Date.now() - l.at > 4000) return false;
+  return l.href === url || (/^https?:/i.test(url) && popups.sameSite(l.href, url));
+}
+
+function popupVerdict(tab, url) {
+  if (!config.get().adblock) return null;
+  const opener = currentUrl(tab);
+  if (!/^https?:/i.test(opener || '')) return null;
+  const site = popups.siteOf(opener);
+  if (siteSetting('popupAllowSites', site)) return null;
+  const target = String(url || '');
+  if (/^https?:/i.test(target) && popups.match(target, opener)) return 'liste';
+  if (siteSetting('strictSites', site)) {
+    const foreign = !/^https?:/i.test(target) || !popups.sameSite(target, opener);
+    if (foreign && !clickedLink(tab, target)) return 'streng';
+  }
+  return null;
+}
+
+function notePopup(tab, url, why) {
+  tab.popupsBlocked = (tab.popupsBlocked || 0) + 1;
+  tab.lastBlocked = { url: String(url || ''), why, at: Date.now() };
+  popupTotal += 1;
+  const site = popups.siteOf(currentUrl(tab));
+  // Versucht eine Seite es öfter, den strengen Schutz vorschlagen (einmal pro Seite).
+  if (why !== 'streng' && why !== 'umleitung' && tab.popupsBlocked >= 2 && site && !siteSetting('strictSites', site) &&
+      !popupSuggested.has(site) && (!banner || banner.kind === 'zuviel') && tab.id === activeId) {
+    popupSuggested.add(site);
+    setBanner({
+      kind: 'popup',
+      level: 0,
+      site,
+      text: `${site} versucht immer wieder, Werbe-Fenster zu öffnen. Mit dem strengen Schutz öffnen sich dort nur noch Links, die du selbst anklickst.`,
+      actions: [{ id: 'streng', label: '🛡 Strengen Schutz an', primary: true }, { id: 'popup-nein', label: 'Nein danke' }]
+    });
+  }
+  scheduleState();
+  setTimeout(scheduleState, 8200); // Hinweis in der Leiste wieder ausblenden
+}
+
+function popupState(t) {
+  const url = currentUrl(t);
+  const web = /^https?:/i.test(url || '');
+  const site = web ? popups.siteOf(url) : '';
+  const lb = t.lastBlocked;
+  return {
+    web,
+    site,
+    blocked: t.popupsBlocked || 0,
+    recent: !!(lb && Date.now() - lb.at < 8000),
+    lastHost: lb ? popups.hostOf(lb.url) || 'leeres Fenster' : '',
+    why: lb ? lb.why : '',
+    strict: web && siteSetting('strictSites', site),
+    allowed: web && siteSetting('popupAllowSites', site)
+  };
+}
+
+const WHY_TEXT = {
+  liste: 'steht auf der Werbe-Liste (wie bei uBlock Origin)',
+  streng: 'strenger Schutz: nicht von dir angeklickt',
+  umleitung: 'strenger Schutz: Umleitung auf eine fremde Seite',
+  'ohne-klick': 'ohne Klick geöffnet'
+};
+
+function showPopupMenu(x, y) {
+  const t = active();
+  if (!alive(t)) return;
+  const p = popupState(t);
+  const lb = t.lastBlocked;
+  const items = [];
+  if (lb) {
+    items.push(
+      { label: `Blockiert: ${p.lastHost}`, enabled: false },
+      { label: `   ${WHY_TEXT[lb.why] || ''}`, enabled: false },
+      { label: 'Dieses Fenster doch öffnen', enabled: /^https?:/i.test(lb.url), click: () => createTab(lb.url, { afterId: t.id, kind: t.kind, user: true }) },
+      SEP
+    );
+  }
+  if (p.web) {
+    items.push(
+      { label: `Strenger Schutz auf ${p.site}`, type: 'checkbox', checked: p.strict, click: () => toggleSiteSetting('strictSites', p.site, !p.strict) },
+      { label: `Pop-ups auf ${p.site} erlauben`, type: 'checkbox', checked: p.allowed, click: () => toggleSiteSetting('popupAllowSites', p.site, !p.allowed) }
+    );
+  }
+  if (items.length) popupMenu(items, x, y);
+}
+
 function handleWindowOpen(tab, { url, disposition, features }) {
   const fromKatti = (tab.wc.getURL() || '').startsWith('katti:');
   if (String(url).startsWith('katti:') && !fromKatti) return { action: 'deny' };
+  const why = popupVerdict(tab, url);
+  if (why) {
+    notePopup(tab, url, why);
+    return { action: 'deny' };
+  }
   if (disposition === 'new-window' && features) {
     // Echte Pop-ups (z. B. Anmeldefenster) bleiben eigene kleine Fenster.
     return {
@@ -779,6 +897,7 @@ function bannerAction(id) {
   if (id === 'runde') startRound();
   else if (id === 'korb') openKattiPage(KORB_PAGE);
   else if (id === 'spaeter') lastNag = Date.now();
+  else if (id === 'streng' && b && b.site) toggleSiteSetting('strictSites', b.site, true);
   scheduleState();
   return b;
 }
@@ -1258,7 +1377,16 @@ function showAdblockMenu(x, y) {
       { label, enabled: false },
       { label: `Auf dieser Seite blockiert: ${t ? t.blocked : 0}`, enabled: false },
       { label: `Seit dem Start blockiert: ${st.total}`, enabled: false },
+      { label: `Pop-ups blockiert: ${t ? t.popupsBlocked || 0 : 0} hier, ${popupTotal} seit dem Start`, enabled: false },
       SEP,
+      ...(t && /^https?:/i.test(currentUrl(t) || '') ? (() => {
+        const p = popupState(t);
+        return [
+          { label: `Strenger Pop-up-Schutz auf ${p.site}`, type: 'checkbox', checked: p.strict, click: () => toggleSiteSetting('strictSites', p.site, !p.strict) },
+          { label: `Pop-ups auf ${p.site} erlauben`, type: 'checkbox', checked: p.allowed, click: () => toggleSiteSetting('popupAllowSites', p.site, !p.allowed) },
+          SEP
+        ];
+      })() : []),
       { label: 'YouTube-Spezialblocker', type: 'checkbox', checked: config.get().youtubeAdblock !== false, click: toggleYouTubeBlocker },
       SEP,
       { label: 'Werbeblocker ausschalten (Katti startet neu)', click: () => { config.set({ adblock: false }); restartApp(); } }
@@ -1478,7 +1606,8 @@ function buildState() {
       zoom: alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100,
       tabKind: t.kind,
       wcId: alive(t) ? t.wc.id : null,
-      translate: translateState(t)
+      translate: translateState(t),
+      popup: popupState(t)
     } : null,
     mascot: tabcare.mood(normalTabs().length, budget()),
     korbCount: tabcare.list().length,
@@ -1686,6 +1815,7 @@ function registerIpc() {
   onUI('ui:stop', () => { const t = active(); if (alive(t)) t.wc.stop(); });
   onUI('ui:toggle-sidebar', () => toggleSidebar());
   onUI('ui:adblock-menu', (x, y) => showAdblockMenu(x, y));
+  onUI('ui:popup-menu', (x, y) => showPopupMenu(x, y));
   onUI('ui:star', () => toggleStar());
   onUI('ui:menu', (x, y) => showAppMenu(x, y));
   onUI('ui:zoom-reset', () => zoom(active(), 0));
@@ -1725,6 +1855,22 @@ function registerIpc() {
 
   // YouTube-Blocker (aus dem Tab-Vorlader)
   ipcMain.on('yt:enabled', (e) => { e.returnValue = config.get().youtubeAdblock !== false; });
+  // Pop-up-Schutz: Klicks auf Links merken (synchron, damit es vor dem Öffnen ankommt)
+  ipcMain.on('klick:link', (e, href) => {
+    const t = tabByWc(e.sender);
+    if (t && typeof href === 'string' && href.length < 4000) t.lastLink = { href, at: Date.now() };
+    e.returnValue = true;
+  });
+  ipcMain.on('popup:schutz', (e, href) => {
+    const t = tabByWc(e.sender);
+    const url = typeof href === 'string' ? href : t ? currentUrl(t) : '';
+    e.returnValue = !!(t && config.get().adblock && /^https?:/i.test(url || '') && !siteSetting('popupAllowSites', popups.siteOf(url)));
+  });
+  ipcMain.on('popup:ohne-klick', (e, url) => {
+    const t = tabByWc(e.sender);
+    if (t) notePopup(t, String(url || '').slice(0, 2000), 'ohne-klick');
+  });
+
   // Übersetzen: Nachrichten aus dem Tab (nur Hauptseite, keine eingebetteten Rahmen)
   const fromTabMain = (e) => {
     const t = tabByWc(e.sender);
@@ -1939,6 +2085,7 @@ function selftestApi() {
     extensions,
     translate,
     startTranslate,
+    popups,
     config,
     saveAll: () => {
       saveWindowState();
@@ -1981,6 +2128,7 @@ async function start() {
   const widevineReady = initWidevine();
   // Erweiterungen laden, bevor die ersten Tabs öffnen.
   translate.init({ registerProtocol, onChange: scheduleState });
+  popups.init().catch(() => {});
   const extReady = extensions.init({
     createTab: (details) => {
       const tab = createTab((details && details.url) || NEWTAB, { activate: !details || details.active !== false, user: true });
