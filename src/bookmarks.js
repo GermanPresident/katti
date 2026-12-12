@@ -168,10 +168,10 @@ function readHistory(id, limit = 5000) {
   fs.copyFileSync(file, tmp);
   try {
     const db = new DatabaseSync(tmp, { readOnly: true });
-    const rows = db.prepare('SELECT url, title, last_visit_time AS t FROM urls WHERE hidden = 0 ORDER BY last_visit_time DESC LIMIT ?').all(limit);
+    const rows = db.prepare('SELECT url, title, CAST(last_visit_time / 1000 AS INTEGER) AS t FROM urls WHERE hidden = 0 ORDER BY last_visit_time DESC LIMIT ?').all(limit);
     db.close();
-    // Chromium zählt Mikrosekunden seit 1601.
-    return rows.map((r) => ({ url: String(r.url || ''), title: String(r.title || ''), t: Math.round(Number(r.t) / 1000 - 11644473600000) }))
+    // Chromium zählt Mikrosekunden seit 1601 (zu groß für JavaScript, darum schon in SQL durch 1000).
+    return rows.map((r) => ({ url: String(r.url || ''), title: String(r.title || ''), t: Number(r.t) - 11644473600000 }))
       .filter((r) => /^https?:/i.test(r.url) && r.t > 0);
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* egal */ }

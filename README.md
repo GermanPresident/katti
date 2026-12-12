@@ -24,11 +24,18 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Erweiterungen aus dem Chrome Web Store**, mit Knöpfen oben rechts in der Leiste. Empfehlungen wie SponsorBlock, Dark Reader oder Bitwarden findest du unter `katti://erweiterungen`.
 - **Private Tabs** (`Strg+Umschalt+N`): kein Verlauf, eigene Cookies, nach dem Schließen ist alles weg.
 - **Tor-Tabs** (`Alt+Umschalt+N`, Mac `⌥⌘N`): surfen über das Tor-Netzwerk. Tor ist eingebaut, du musst nichts installieren.
-- **VPN/Proxy:** In den Einstellungen trägst du den SOCKS5- oder HTTP-Proxy deines VPN-Anbieters ein (z. B. Mullvad, Proton, NordVPN). „Meine IP prüfen“ zeigt, ob es wirkt.
+- **Katti-VPN (WireGuard) mit Not-Aus:** Unter `katti://einstellungen/#vpn` ziehst du die WireGuard-Datei deines VPN-Anbieters hinein (z. B. Proton VPN, auch kostenlos, oder Mullvad), dann den Schalter an. Oben in der Leiste zeigt ein Knopf, ob der Tunnel steht und in welchem Land du rauskommst. Fällt der Tunnel aus, geht **gar nichts** mehr raus (Not-Aus), bis er wieder steht. Katti verbindet sich von selbst neu. WebRTC (Video-Anrufe) läuft bei eingeschaltetem VPN nur durch den Tunnel, damit deine echte IP nicht durchsickert. Der Schlüssel liegt verschlüsselt auf deinem Rechner.
+- **Proxy:** Alternativ trägst du in den Einstellungen einen SOCKS5- oder HTTP-Proxy ein. „Meine IP prüfen“ zeigt, ob es wirkt.
+- **Nur HTTPS:** Katti öffnet Seiten immer verschlüsselt. Kann eine Seite kein https, fragt Katti nach, bevor sie unverschlüsselt lädt (einmal oder für diese Seite immer).
+- **Warnung vor gefährlichen Seiten:** Seiten mit Schadsoftware oder Betrug (Listen „URLhaus“ und „Phishing Filter“ des malware-filter-Projekts, täglich aktualisiert) stoppt Katti mit einer roten Warnseite.
+- **Cookie-Banner weg:** Die meisten „Cookies akzeptieren?“-Fenster blendet Katti aus (Listen EasyList Cookie und uBlock Annoyances). Abschaltbar in den Einstellungen unter Werbeblocker.
+- **Lesezeichen** mit Ordnern und Suche (`Strg+D` setzt den Stern, `Strg+Umschalt+O` öffnet sie). **Umzug in einem Klick:** Lesezeichen und auf Wunsch den Verlauf aus Opera, Opera GX, Edge, Chrome, Brave oder Vivaldi übernehmen.
+- **Bild im Bild** (`Alt+P`): das laufende Video schwebt in einem kleinen Fenster über allem.
+- **Als Standardbrowser festlegen:** Einstellungen → „Katti als Hauptbrowser“. Dann öffnen sich Links aus anderen Programmen, HTML- und PDF-Dateien in Katti.
 - **DNS über HTTPS (DoH):** Webadressen werden verschlüsselt abgefragt statt im Klartext beim Router. Zur Wahl stehen Cloudflare, Quad9, Mullvad, AdGuard, dnsforge und Google, oder du trägst einen **eigenen DoH-Server** ein (z. B. NextDNS oder ein eigenes Pi-hole). Katti prüft den Server, bevor er benutzt wird. Mit „Nur verschlüsselt“ geht nie etwas unverschlüsselt raus, ohne weicht Katti im Notfall auf das Router-DNS aus.
-- **Startseite** mit Begrüßung, Suche und Schnellzugriffen (Stern in der Adressleiste = `Strg+D`).
+- **Startseite** mit Begrüßung, Suche und Schnellzugriffen.
 - **Netflix & Co.** mit castLabs-Signatur (siehe unten).
-- **Automatische Updates**, wenn Katti über GitHub gebaut wird (siehe unten).
+- **Updates**, wenn Katti über GitHub gebaut wird (siehe unten). Katti fragt vorher und zeigt die Installation.
 - Dunkles Katzen-Design, Tabs wie in Chrome, Suche auf der Seite, Zoom, Downloads, Rechtschreibprüfung.
 - Mikrofon, Kamera und Standort gibt es nur, wenn du zustimmst.
 
@@ -71,9 +78,18 @@ Netflix, Disney+, Amazon Prime & Co. schützen ihre Videos mit dem Kopierschutz 
 
 Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern dieser Art gibt es meist nur geringere Auflösung (oft SD bis 720p), Full HD und 4K bleiben Chrome, Edge und den offiziellen Apps vorbehalten.
 
+## VPN einrichten (Beispiel: Proton VPN, kostenlos)
+
+1. Bei Proton VPN ein kostenloses Konto anlegen und auf `account.protonvpn.com` anmelden.
+2. Links **Downloads** → **WireGuard configuration**: Plattform egal (z. B. „Router“ oder „Windows“), ein Land wählen und **Create**, dann die `.conf`-Datei herunterladen.
+3. In Katti `katti://einstellungen/#vpn` öffnen und die Datei hineinziehen (oder den Inhalt einfügen). Schalter an – fertig.
+4. Der Knopf oben in der Leiste wird grün und zeigt das Land. Ein Klick darauf zeigt Status, IP und ein Menü zum Wechseln.
+
+Jeder andere Anbieter mit WireGuard-Dateien klappt genauso (Mullvad, IVPN, AirVPN, die eigene FRITZ!Box …).
+
 ## Updates und Sicherheit
 
-- **Weg A:** Montags früh prüft GitHub, ob castLabs eine neue Fassung mit Chromium-Sicherheits-Updates veröffentlicht hat. Wenn ja, wird Katti automatisch neu gebaut. Unter **Windows** lädt Katti das Update im Hintergrund und installiert es beim Beenden. Oben erscheint dazu „Update bereit – neu starten“. Auf dem **Mac** zeigt Katti einen Hinweis mit Download-Knopf, denn ganz automatisch geht das bei Apple nur mit einem kostenpflichtigen Entwickler-Zertifikat.
+- **Weg A:** Montags früh prüft GitHub, ob castLabs eine neue Fassung mit Chromium-Sicherheits-Updates veröffentlicht hat. Wenn ja, wird Katti automatisch neu gebaut. Unter **Windows** lädt Katti das Update im Hintergrund. Installiert wird es erst, wenn du oben auf „Update bereit – installieren“ klickst, und zwar sichtbar mit dem normalen Installationsfenster. (Bis Version 1.5 lief das unsichtbar beim Beenden. Hat ein Virenscanner das abgebrochen, war Katti danach weg. Dann hilft: `Win+R` → `%LOCALAPPDATA%\katti-updater\pending` öffnen und den Installer dort starten.) Auf dem **Mac** zeigt Katti einen Hinweis mit Download-Knopf, denn ganz automatisch geht das bei Apple nur mit einem kostenpflichtigen Entwickler-Zertifikat.
 - castLabs veröffentlicht etwa einmal im Monat neue Fassungen, meist ein bis zwei Versionen hinter Chrome.
 - Die Werbefilter aktualisieren sich wöchentlich von selbst.
 
@@ -85,7 +101,9 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 | `Strg+Umschalt+T` | Geschlossenen Tab zurückholen |
 | `Strg+L` oder `F6` | In die Adressleiste |
 | `Strg+F` | Auf der Seite suchen |
-| `Strg+D` | Seite zu Schnellzugriffen |
+| `Strg+D` | Lesezeichen setzen / entfernen |
+| `Strg+Umschalt+O` | Lesezeichen öffnen |
+| `Alt+P` | Video als Bild im Bild |
 | `Strg+Umschalt+K` | Claude-Seitenleiste |
 | `Strg+H` (Mac: `⌘Y`) | Verlauf |
 | `Strg+Umschalt+N` | Privater Tab |
@@ -99,26 +117,27 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 
 ## Was Katti (noch) nicht kann
 
-- **Kein eigener Passwort-Speicher** und **kein Sync**. Für Passwörter eignet sich die Erweiterung Bitwarden.
+- **Kein eigener Passwort-Speicher** und **kein Sync** zwischen Geräten. Für Passwörter eignet sich die Erweiterung Bitwarden.
+- **Nicht signiert:** Katti hat (noch) kein Code-Signatur-Zertifikat. Darum warnt Windows SmartScreen beim ersten Download, und manche Virenscanner (z. B. Bitdefender) sind misstrauisch.
 - **Erweiterungen:** Die meisten laufen, aber nicht jede Chrome-Schnittstelle gibt es in Katti. Wenn eine Erweiterung zickt, liegt es meist daran.
-- **Kein eigenes VPN:** Katti nutzt den Proxy deines VPN-Anbieters oder Tor. Ein Konto bei einem VPN-Anbieter brauchst du dafür selbst. Der Proxy gilt nur für Katti, nicht für andere Programme.
+- **VPN-Konto brauchst du selbst:** Katti bringt den Tunnel mit, die Server kommen von deinem Anbieter (Proton VPN Free reicht). Das VPN gilt nur für Katti, nicht für andere Programme. Für echte Anonymität nimm einen Tor-Tab, ein VPN versteckt nur deine IP.
 - **Google-Anmeldung:** Katti meldet sich bei Google ehrlich mit seinem Namen. So verlangt es Google von Browsern, und das klappt mit aktuellem Electron in der Regel. Ob Google die Anmeldung zulässt, entscheidet am Ende aber Google.
 - **YouTube** ändert seine Werbung ständig. Wenn der Spezialblocker mal nicht greift, kommt die Reparatur als normales Update. Hängt ein Video, notiert Katti das in `katti-youtube-protokoll.txt` (im selben Ordner wie die Einstellungen). Die Datei hilft bei der Fehlersuche.
-- **Kein Standardbrowser:** Links aus anderen Programmen öffnen sich weiter im bisherigen Browser.
 
 ## Wo liegt was?
 
 - `src/main.js`: das Herz (Fenster, Tabs, Menüs, Kürzel)
 - `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/popups.js`: Pop-up-Schutz · `src/updater.js`: Updates
+- `src/vpn.js`: Katti-VPN (WireGuard über wireproxy) · `src/shield.js`: Nur-HTTPS und Gefahrenliste · `src/bookmarks.js`: Lesezeichen und Umzug · `src/defaultbrowser.js`: Standardbrowser
 - `src/translate.js` + `src/translator/`: Übersetzen (Bergamot) · `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
 - `src/selftest.js`: Selbsttest, der bei jeder Änderung auf GitHub den echten Browser durchprobiert
 - `src/ui/`: die Leiste oben · `src/pages/`: Startseite, Einstellungen, Fehlerseite
 - `build/`: App-Symbole und die castLabs-Signatur-Schritte
 - `.github/workflows/`: automatischer Bau und wöchentliche Sicherheitsupdates
-- Deine Einstellungen, dein Verlauf (`katti-verlauf.json`) und dein Korb (`katti-korb.json`) liegen unter Windows in `%APPDATA%\Katti`, auf dem Mac in `~/Library/Application Support/Katti`.
+- Deine Einstellungen, dein Verlauf (`katti-verlauf.json`), deine Lesezeichen (`katti-lesezeichen.json`) und dein Korb (`katti-korb.json`) liegen unter Windows in `%APPDATA%\Katti`, auf dem Mac in `~/Library/Application Support/Katti`.
 
 ## Lizenz
 
-Katti steht unter der GPL-3.0 (wegen der eingebauten Erweiterungs-Unterstützung aus `electron-chrome-extensions`). Du darfst Katti frei nutzen, ändern und weitergeben. Wer eine veränderte Fassung weitergibt, muss den Quellcode mitliefern.
+Katti steht unter der GPL-3.0 (wegen der eingebauten Erweiterungs-Unterstützung aus `electron-chrome-extensions`). Du darfst Katti frei nutzen, ändern und weitergeben. Wer eine veränderte Fassung weitergibt, muss den Quellcode mitliefern. Der eingebaute VPN-Baustein ist [wireproxy](https://github.com/whyvl/wireproxy) (ISC-Lizenz), gebaut aus dem Quellcode.
 
 Viel Spaß beim Surfen! 🐾

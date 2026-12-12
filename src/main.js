@@ -533,8 +533,10 @@ function requestGuard(d) {
       return { cancel: true };
     }
   }
+  const site = popups.siteOf(host);
   if (d.resourceType === 'mainFrame' && u.protocol === 'http:' && c.httpsOnly !== false && !shield.isLocal(host) &&
-      !host.endsWith('.onion') && !httpAllowed.has(host) && !(c.httpAllowSites || []).includes(host)) {
+      !host.endsWith('.onion') && !httpAllowed.has(host) && !httpAllowed.has(site) &&
+      !(c.httpAllowSites || []).some((s) => s === host || s === site)) {
     // Leitet die Seite selbst immer wieder auf http zurück, nicht endlos umschalten.
     const now = Date.now();
     const log = (upgradeLog.get(host) || []).filter((t) => now - t < 15000);
@@ -2231,8 +2233,10 @@ function registerIpc() {
   onPage('page:allow-http', async (tab, url, always) => {
     const host = hostOfUrl(url);
     if (!host || !/^http:/i.test(String(url))) return false;
-    httpAllowed.add(host);
-    if (always) config.set({ httpAllowSites: [...new Set([...(config.get().httpAllowSites || []), host])].slice(-300) });
+    // Für die ganze Seite samt Unterseiten (z. B. www. oder Weiterleitungen auf andere Subdomains).
+    const site = popups.siteOf(host) || host;
+    httpAllowed.add(site);
+    if (always) config.set({ httpAllowSites: [...new Set([...(config.get().httpAllowSites || []), site])].slice(-300) });
     if (alive(tab)) tab.wc.loadURL(String(url)).catch(() => {});
     return true;
   });
