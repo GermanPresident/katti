@@ -16,11 +16,11 @@ jobs:
           set -x
           sudo apt-get install -y -qq wireguard-tools > /dev/null 2>&1
           sudo modprobe wireguard; lsmod | grep wireguard
-          cd /tmp; umask 077
+          mkdir -p ~/wgtest; cd ~/wgtest; umask 077
           wg genkey > s.key; wg pubkey < s.key > s.pub; wg genkey > c.key; wg pubkey < c.key > c.pub
           sudo ip link add wg0 type wireguard
           sudo ip addr add 10.77.0.1/24 dev wg0
-          sudo wg set wg0 listen-port 51820 private-key /tmp/s.key peer "$(cat c.pub)" allowed-ips 10.77.0.2/32
+          sudo wg set wg0 listen-port 51820 private-key $HOME/wgtest/s.key peer "$(cat c.pub)" allowed-ips 10.77.0.2/32
           sudo ip link set wg0 up
           sudo wg show
           ss -ulpn | grep 51820 || sudo ss -ulpn | grep 51820
