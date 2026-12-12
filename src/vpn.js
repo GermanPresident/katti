@@ -198,7 +198,7 @@ async function start() {
   const remember = (d) => {
     for (const line of String(d).split('\n')) {
       const t = line.trim();
-      if (!t) continue;
+      if (!t || /Health metric request|Routine: |UAPI: |Interface up requested/.test(t)) continue;
       log.push(t.replace(/[A-Za-z0-9+/]{43}=/g, '…').slice(0, 300));
       if (log.length > 60) log.shift();
     }

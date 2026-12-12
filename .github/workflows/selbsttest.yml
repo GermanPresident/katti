@@ -132,13 +132,17 @@ jobs:
           set +e
           sudo apt-get install -y -qq wireguard-tools > /dev/null 2>&1
           sudo modprobe wireguard || true
-          cd /tmp
+          mkdir -p ~/wgtest && cd ~/wgtest
           umask 077
-          wg genkey > s.key; wg pubkey < s.key > s.pub
           wg genkey > c.key; wg pubkey < c.key > c.pub
+          # Server-Schlüssel gehört root (unter /tmp darf root fremde Dateien nicht öffnen)
+          sudo mkdir -p /etc/wireguard
+          sudo sh -c 'umask 077; wg genkey > /etc/wireguard/s.key'
+          sudo sh -c 'wg pubkey < /etc/wireguard/s.key' > s.pub
+          printf '[Interface]\nListenPort = 51820\nPrivateKey = %s\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 10.77.0.2/32\n' "$(sudo cat /etc/wireguard/s.key)" "$(cat c.pub)" | sudo tee /etc/wireguard/katti.conf > /dev/null
           sudo ip link add wg0 type wireguard || { echo "Kein WireGuard im Test-Rechner"; exit 1; }
           sudo ip addr add 10.77.0.1/24 dev wg0
-          sudo wg set wg0 listen-port 51820 private-key /tmp/s.key peer "$(cat c.pub)" allowed-ips 10.77.0.2/32
+          sudo wg setconf wg0 /etc/wireguard/katti.conf
           sudo ip link set wg0 up
           cat > /tmp/echo.py <<'PY'
           import http.server
