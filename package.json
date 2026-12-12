@@ -2,6 +2,7 @@
   "name": "katti",
   "productName": "Katti",
   "version": "1.6.0",
+  "kattiVorab": true,
   "description": "Katti – Fabians eigener Browser",
   "author": "Fabian Kattner",
   "license": "GPL-3.0-or-later",

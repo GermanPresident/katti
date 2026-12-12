@@ -105,7 +105,11 @@ jobs:
           - **Windows:** \`Katti-Setup-$VERSION.exe\` herunterladen und doppelklicken. Danach liegt Katti auf dem Desktop und aktualisiert sich selbst.
           - **Mac:** \`Katti-$VERSION-arm64.dmg\` (Apple-Chip M1/M2/M3/M4) oder \`Katti-$VERSION-x64.dmg\` (ältere Intel-Macs).
           NOTES
+          # "kattiVorab": true in package.json → Vorab-Version: alte Katti-Versionen holen sie nicht von selbst.
+          PRE=$(node -p "require('./package.json').kattiVorab ? 'true' : 'false'")
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Katti $VERSION" --notes-file notes.md --target "$(git rev-parse HEAD)" || true
+            if [ "$PRE" = "true" ]; then EXTRA=--prerelease; else EXTRA=; fi
+            gh release create "$TAG" --title "Katti $VERSION" --notes-file notes.md --target "$(git rev-parse HEAD)" $EXTRA || true
           fi
           gh release upload "$TAG" "${FILES[@]}" --clobber
+          gh release edit "$TAG" --prerelease="$PRE"
