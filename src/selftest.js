@@ -686,8 +686,9 @@ async function schutzTest(k) {
   const u1 = tab.wc.getURL();
   ok(/code=kein-https/.test(u1), 'Nur-HTTPS: Seite ohne https → Katti fragt nach', u1.slice(0, 140));
   const clicked = await js(tab.wc, "(() => { const b = [...document.querySelectorAll('button')].find((x) => /Trotzdem unsicher/.test(x.textContent)); if (b) b.click(); return !!b; })()").catch(() => false);
-  await waitFor(() => /^http:\/\/neverssl\.com/.test(tab.wc.getURL()) && !tab.wc.isLoading(), 30000, 500);
-  ok(clicked && /^http:\/\/neverssl\.com/.test(tab.wc.getURL()), 'Nur-HTTPS: „Trotzdem unsicher öffnen“ klappt', tab.wc.getURL());
+  const plain = /^http:\/\/([a-z0-9-]+\.)*neverssl\.com\//;
+  await waitFor(() => plain.test(tab.wc.getURL()) && !tab.wc.isLoading(), 30000, 500);
+  ok(clicked && plain.test(tab.wc.getURL()), 'Nur-HTTPS: „Trotzdem unsicher öffnen“ klappt', tab.wc.getURL());
 
   await waitFor(() => k.shield.status().ready, 60000, 500);
   const ds = k.shield.status();
