@@ -100,7 +100,13 @@ function decrypt(stored) {
 }
 
 // ── VPN / Proxy ──────────────────────────────────────────────
+// Das Katti-VPN (vpn.js) hat Vorrang vor einem von Hand eingetragenen Proxy.
+let proxyOverride = () => null;
+function setProxyOverride(fn) { proxyOverride = typeof fn === 'function' ? fn : () => null; }
+
 function proxyConfig() {
+  const forced = proxyOverride();
+  if (forced) return forced;
   const p = config.get().proxy || {};
   if (p.mode !== 'proxy' || !p.host || !p.port) return null;
   const scheme = { socks5: 'socks5', http: 'http', https: 'https' }[p.type] || 'http';
@@ -279,7 +285,7 @@ async function ipInfo(kind) {
   };
   try {
     const d = await get('https://ipapi.co/json/');
-    return { ip: d.ip, land: d.country_name || '', stadt: d.city || '', anbieter: d.org || '' };
+    return { ip: d.ip, land: d.country_name || '', code: d.country || '', stadt: d.city || '', anbieter: d.org || '' };
   } catch {
     const d = await get('https://api.ipify.org?format=json');
     return { ip: d.ip, land: '', stadt: '', anbieter: '' };
@@ -310,5 +316,5 @@ function status() {
 
 module.exports = {
   init, status, applyProxy, applyDns, testDoh, cleanDohUrl, DNS_PROVIDERS, proxyActive, privateSession, torSession,
-  startTor, stopTor, torAvailable, ipInfo, encrypt, torState: () => ({ ...tor })
+  startTor, stopTor, torAvailable, ipInfo, encrypt, decrypt, setProxyOverride, torState: () => ({ ...tor })
 };

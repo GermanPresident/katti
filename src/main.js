@@ -21,6 +21,7 @@ const network = require('./network');
 const extensions = require('./extensions');
 const translate = require('./translate');
 const popups = require('./popups');
+const vpn = require('./vpn');
 
 // Nur für den Selbsttest: eine YouTube-Attrappe auf dem eigenen Rechner statt der echten Seite.
 if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--yt-attrappe')) {
@@ -384,9 +385,7 @@ function createTab(url = NEWTAB, opts = {}) {
   view.setVisible(false);
   win.contentView.addChildView(view);
   wireTab(tab);
-  if (kind !== 'normal' || network.proxyActive()) {
-    try { tab.wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'); } catch { /* ältere Versionen */ }
-  }
+  applyWebRtc(tab);
   if (kind === 'normal') extensions.addTab(tab.wc, win);
   let target = url;
   if (kind === 'tor' && network.torState().state !== 'bereit') {
@@ -416,7 +415,7 @@ function wireTab(tab) {
   wc.on('did-start-navigation', (details, legacyUrl, legacyInPlace, legacyMainFrame) => {
     const isMain = details && typeof details.isMainFrame === 'boolean' ? details.isMainFrame : legacyMainFrame;
     const same = details && typeof details.isSameDocument === 'boolean' ? details.isSameDocument : legacyInPlace;
-    if (isMain && !same) { tab.blocked = 0; tab.translate = null; tab.pageLang = ''; tab.popupsBlocked = 0; scheduleState(); }
+    if (isMain && !same) { tab.blocked = 0; tab.translate = null; tab.pageLang = ''; tab.popupsBlocked = 0; videoStats.delete(wc.id); scheduleState(); }
   });
   wc.on('did-navigate', (_e, url) => {
     tab.url = url;
@@ -434,7 +433,10 @@ function wireTab(tab) {
   });
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3 || !url || url.startsWith('katti:')) return;
+    tab.loadFailed = url;
     const q = new URLSearchParams({ url, code: String(code), desc: String(desc || '') });
+    const v = vpn.status();
+    if (v.enabled && v.phase !== 'verbunden') q.set('vpn', v.phase === 'fehler' ? 'fehler' : 'verbindet');
     wc.loadURL('katti://fehler/?' + q.toString()).catch(() => {});
   });
   wc.on('render-process-gone', (_e, details) => {
@@ -477,6 +479,75 @@ function wireTab(tab) {
   wc.setWindowOpenHandler((details) => handleWindowOpen(tab, details));
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params, tab));
   wc.on('before-input-event', shortcutHandler(wc));
+}
+
+// ── Diagnose für YouTube: Antworten der Videoserver pro Tab zählen ──
+const videoStats = new Map();
+function watchVideoRequests(ses) {
+  const note = (id, patch) => {
+    if (typeof id !== 'number') return;
+    const s = videoStats.get(id) || { ok: 0, bad: 0, err: 0, last: '' };
+    Object.assign(s, patch(s));
+    videoStats.set(id, s);
+  };
+  ses.webRequest.onCompleted({ urls: ['*://*.googlevideo.com/*'] }, (d) => {
+    note(d.webContentsId, (s) => (d.statusCode >= 400 ? { bad: s.bad + 1, last: String(d.statusCode) } : { ok: s.ok + 1 }));
+  });
+  ses.webRequest.onErrorOccurred({ urls: ['*://*.googlevideo.com/*'] }, (d) => {
+    note(d.webContentsId, (s) => ({ err: s.err + 1, last: String(d.error || '').slice(0, 40) }));
+  });
+}
+
+// ── WebRTC: mit VPN, Proxy oder Tor darf kein Video-Chat die echte Adresse verraten ──
+function applyWebRtc(t) {
+  if (!alive(t)) return;
+  const hide = t.kind !== 'normal' || network.proxyActive() || vpn.status().enabled;
+  try { t.wc.setWebRTCIPHandlingPolicy(hide ? 'disable_non_proxied_udp' : 'default'); } catch { /* ältere Versionen */ }
+}
+
+// ── Katti-VPN ────────────────────────────────────────────────
+let lastVpnPhase = 'aus';
+function onVpnChange() {
+  const st = vpn.status();
+  for (const t of tabs.values()) applyWebRtc(t);
+  // Sobald der Tunnel steht, Tabs neu laden, die beim Verbinden ins Leere liefen.
+  if (st.phase === 'verbunden' && lastVpnPhase !== 'verbunden') {
+    for (const t of tabs.values()) {
+      if (alive(t) && t.loadFailed && !t.pendingUrl && (t.wc.getURL() || '').startsWith('katti://fehler')) {
+        const url = t.loadFailed;
+        t.loadFailed = null;
+        t.wc.loadURL(url).catch(() => {});
+      }
+    }
+  }
+  lastVpnPhase = st.phase;
+  scheduleState();
+  broadcastConfig();
+}
+
+function showVpnMenu(x, y) {
+  const st = vpn.status();
+  const items = [];
+  const phaseText = { aus: 'VPN ist aus', verbindet: 'VPN verbindet …', 'verbindet-test': 'VPN verbindet …', verbunden: 'VPN ist an', fehler: 'VPN-Fehler – nichts geht raus (Not-Aus)' };
+  items.push({ label: phaseText[st.phase] || 'VPN', enabled: false });
+  if (st.phase === 'verbunden' && st.ip) items.push({ label: `Deine Adresse: ${st.ip}${st.land ? ' · ' + st.land : ''}`, enabled: false });
+  if (st.phase === 'fehler' && st.error) items.push({ label: st.error.slice(0, 90), enabled: false });
+  items.push(SEP);
+  if (st.profiles.length) {
+    items.push({
+      label: st.enabled ? 'VPN ausschalten' : 'VPN einschalten',
+      click: () => { vpn.setEnabled(!st.enabled).catch(() => {}); }
+    });
+    if (st.profiles.length > 1) {
+      items.push(SEP, { label: 'Server', enabled: false });
+      for (const p of st.profiles) {
+        items.push({ label: p.name, type: 'radio', checked: p.id === st.active, click: () => { vpn.selectProfile(p.id); scheduleState(); } });
+      }
+    }
+    items.push(SEP);
+  }
+  items.push({ label: st.profiles.length ? 'VPN-Einstellungen …' : 'VPN einrichten (kostenlos) …', click: () => openKattiPage(SETTINGS + '#vpn') });
+  popupMenu(items, x, y);
 }
 
 // ── Pop-up-Schutz ────────────────────────────────────────────
@@ -1622,6 +1693,7 @@ function buildState() {
     extensions: extensions.status().apis,
     sidebarOpen,
     adblock: adblock.status(),
+    vpn: (() => { const v = vpn.status(); delete v.log; return v; })(),
     update: updater.status(),
     engines: search.CHIP_ENGINES.map((e) => ({ id: e.id, name: e.name })),
     defaultEngine: cfg.searchEngine
@@ -1764,6 +1836,7 @@ function pageConfig() {
     autoKorbHours: Number(c.autoKorbHours) || 0,
     sleepHours: sleepHours(),
     translateTo: translateTarget(),
+    vpn: vpn.status(),
     translateStorage: translate.storageInfo(),
     net: network.status(),
     stats: tabcare.stats(),
@@ -1819,6 +1892,7 @@ function registerIpc() {
   onUI('ui:toggle-sidebar', () => toggleSidebar());
   onUI('ui:adblock-menu', (x, y) => showAdblockMenu(x, y));
   onUI('ui:popup-menu', (x, y) => showPopupMenu(x, y));
+  onUI('ui:vpn-menu', (x, y) => showVpnMenu(x, y));
   onUI('ui:star', () => toggleStar());
   onUI('ui:menu', (x, y) => showAppMenu(x, y));
   onUI('ui:zoom-reset', () => zoom(active(), 0));
@@ -1921,8 +1995,11 @@ function registerIpc() {
 
   // Hängt ein YouTube-Video, notiert Katti das in einer kleinen Protokolldatei (hilft bei der Fehlersuche).
   ipcMain.on('yt:stall', (e, info) => {
-    if (!tabByWc(e.sender)) return;
+    const stallTab = tabByWc(e.sender);
+    if (!stallTab) return;
     const clean = {};
+    const vs = videoStats.get(e.sender.id);
+    if (vs) Object.assign(info || {}, { videoOk: vs.ok, videoFehler: vs.bad, videoAbbruch: vs.err, videoLetzter: vs.last });
     for (const [key, value] of Object.entries(info || {})) {
       if (['string', 'number', 'boolean'].includes(typeof value)) clean[key] = typeof value === 'string' ? value.slice(0, 80) : value;
     }
@@ -2017,16 +2094,29 @@ function registerIpc() {
     config.set({ proxy: next });
     network.applyDns();
     await network.applyProxy();
-    for (const t of tabs.values()) {
-      if (alive(t) && t.kind === 'normal') {
-        try { t.wc.setWebRTCIPHandlingPolicy(network.proxyActive() ? 'disable_non_proxied_udp' : 'default'); } catch { /* egal */ }
-      }
-    }
+    for (const t of tabs.values()) applyWebRtc(t);
     broadcastConfig();
     scheduleState();
     return pageConfig();
   });
   onPage('page:dns-test', async () => network.testDoh());
+  onPage('page:vpn-status', async () => vpn.status());
+  onPage('page:vpn-add', async (tab, text, fileName) => {
+    try {
+      const p = vpn.addProfile(String(text || ''), String(fileName || ''));
+      onVpnChange();
+      return { ok: true, profile: { id: p.id, name: p.name }, status: vpn.status() };
+    } catch (err) {
+      return { ok: false, error: String((err && err.message) || err), status: vpn.status() };
+    }
+  });
+  onPage('page:vpn-remove', async (tab, id) => { vpn.removeProfile(String(id)); onVpnChange(); return vpn.status(); });
+  onPage('page:vpn-select', async (tab, id) => { vpn.selectProfile(String(id)); onVpnChange(); return vpn.status(); });
+  onPage('page:vpn-enable', async (tab, on) => {
+    try { await vpn.setEnabled(!!on); } catch (err) { return { ...vpn.status(), error: String((err && err.message) || err) }; }
+    onVpnChange();
+    return vpn.status();
+  });
   onPage('page:translate-languages', async () => { try { return await translate.languages(); } catch { return []; } });
   onPage('page:translate-clear', async () => translate.clearStorage());
   onPage('page:ip-check', async (tab, kind) => {
@@ -2089,6 +2179,7 @@ function selftestApi() {
     translate,
     startTranslate,
     popups,
+    vpn,
     config,
     saveAll: () => {
       saveWindowState();
@@ -2113,6 +2204,8 @@ async function start() {
   const ses = session.defaultSession;
   setupSession(ses, 'normal');
   registerIpc();
+  network.setProxyOverride(() => vpn.rules());
+  watchVideoRequests(ses);
   const netReady = network.init({
     setupSession,
     onChange: () => { scheduleState(); broadcastConfig(); }
@@ -2146,6 +2239,15 @@ async function start() {
     Promise.all([blockerReady, widevineReady, netReady, extReady]),
     new Promise((r) => setTimeout(r, 4000))
   ]);
+  // Ist das VPN an, erst den Tunnel abwarten (höchstens 12 s) – vorher geht ohnehin nichts raus.
+  const vpnReady = vpn.init({
+    encrypt: network.encrypt,
+    decrypt: network.decrypt,
+    applyProxy: () => network.applyProxy(),
+    ipInfo: () => network.ipInfo('normal'),
+    onChange: onVpnChange
+  });
+  if (vpn.status().enabled) await Promise.race([vpnReady, new Promise((r) => setTimeout(r, 12000))]);
   updater.init(() => { scheduleState(); broadcastConfig(); });
 
   started = true;

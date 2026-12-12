@@ -35,6 +35,11 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
     testDns: () => ipcRenderer.invoke('page:dns-test'),
     translateLanguages: () => ipcRenderer.invoke('page:translate-languages'),
     translateClear: () => ipcRenderer.invoke('page:translate-clear'),
+    vpnStatus: () => ipcRenderer.invoke('page:vpn-status'),
+    vpnAdd: (text, fileName) => ipcRenderer.invoke('page:vpn-add', String(text || ''), String(fileName || '')),
+    vpnRemove: (id) => ipcRenderer.invoke('page:vpn-remove', String(id)),
+    vpnSelect: (id) => ipcRenderer.invoke('page:vpn-select', String(id)),
+    vpnEnable: (on) => ipcRenderer.invoke('page:vpn-enable', !!on),
     torStart: () => ipcRenderer.invoke('page:tor-start'),
     torState: () => ipcRenderer.invoke('page:tor-state'),
     torTab: () => ipcRenderer.invoke('page:tor-tab')
@@ -166,7 +171,10 @@ function ytIsolated(send, onStall) {
       }
       video.muted = true;
       if (video.playbackRate < 16) video.playbackRate = 16;
-      if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.3) {
+      // Nur bei echten, kurzen Werbe-Clips ans Ende springen. Ist die Werbung in den Videostrom
+      // eingebaut (dann ist „duration“ das ganze Video), würde ein Sprung das Video selbst beenden.
+      if (Number.isFinite(video.duration) && video.duration > 0 && video.duration <= 120 &&
+          video.currentTime < video.duration - 0.3) {
         video.currentTime = video.duration - 0.1;
       }
       if (video.paused) { const p = video.play(); if (p && p.catch) p.catch(() => {}); }
@@ -219,12 +227,14 @@ function ytIsolated(send, onStall) {
     if (status.startsWith(id + ':') && !status.endsWith(':OK')) { watchSince = Infinity; return; } // YouTube verweigert selbst
     if (visibleError()) { watchSince = Infinity; return; } // Video gesperrt, Premiere o. Ä. – nichts zu retten
     const waited = Date.now() - watchSince;
-    if (waited > 7000 && !nudged) {
+    // Typischer Hänger: Der Player hat eine Quelle, aber nach Sekunden noch kein einziges Bild.
+    const stuck = video && video.readyState === 0 && !!(video.currentSrc || video.srcObject);
+    if (waited > 6000 && !nudged) {
       nudged = true;
       onStall({ id, step: 'abspielen', ...describe(player, video) });
       if (video) { const p = video.play(); if (p && p.catch) p.catch(() => {}); }
     }
-    if (waited > 13000) {
+    if (waited > (stuck ? 7000 : 11000)) {
       watchSince = Infinity;
       let again = false;
       try { again = sessionStorage.getItem('katti-yt-retry') === id; } catch (e) { /* egal */ }

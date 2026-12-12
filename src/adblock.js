@@ -32,6 +32,25 @@ let onBlocked = () => {};
 let blocker = null;
 const attached = new Set();
 
+// Diese Anfragen blockiert Katti nie: die eigentlichen Videodaten von YouTube und die
+// Player-Schnittstelle. Werden sie gesperrt, bleibt der Player schwarz und lädt endlos
+// (Werbung erkennt und überspringt Katti stattdessen im Player selbst).
+function neverBlock(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  const h = u.hostname.toLowerCase();
+  if (h === 'googlevideo.com' || h.endsWith('.googlevideo.com')) return true;
+  if ((h === 'www.youtube.com' || h === 'm.youtube.com' || h === 'music.youtube.com') &&
+      /^\/youtubei\/v1\/(player|next|browse|reel)/.test(u.pathname)) return true;
+  return false;
+}
+
+// Ghostery-Anfrageprüfung mit Ausnahmen für die Videodaten.
+function guardedBeforeRequest(details, callback) {
+  if (neverBlock(details.url)) return callback({});
+  return blocker.onBeforeRequest(details, callback);
+}
+
 function hostBlocked(hostname) {
   const h = hostname.toLowerCase();
   return BASIC_BLOCKLIST.some((d) => h === d || h.endsWith('.' + d));
@@ -77,6 +96,9 @@ async function loadGhostery(ses) {
     write: fs.promises.writeFile
   });
   blocker.enableBlockingInSession(ses);
+  if (typeof blocker.onBeforeRequest === 'function') {
+    ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, guardedBeforeRequest);
+  }
   attached.add(ses);
   const handler = (request) => count(request && typeof request.tabId === 'number' ? request.tabId : undefined);
   blocker.on('request-blocked', handler);
@@ -118,7 +140,7 @@ function attach(ses) {
   try {
     if (state.mode === 'ghostery' && blocker) {
       if (typeof blocker.onBeforeRequest === 'function') {
-        ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, blocker.onBeforeRequest);
+        ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, guardedBeforeRequest);
         if (typeof blocker.onHeadersReceived === 'function') ses.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, blocker.onHeadersReceived);
       } else {
         enableBasic(ses);
@@ -137,4 +159,4 @@ function status() {
   return { enabled: state.enabled, ready: state.ready, mode: state.mode, total: state.total };
 }
 
-module.exports = { init, status, hostBlocked, count, attach };
+module.exports = { init, status, hostBlocked, count, attach, neverBlock };

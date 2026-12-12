@@ -73,6 +73,17 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then node .github/scripts/tor-holen.js win x64; else node .github/scripts/tor-holen.js mac x64 arm64; fi
 
+      - name: Go einrichten (für den VPN-Baustein)
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: VPN-Baustein (wireproxy) bauen
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then node .github/scripts/wireproxy-bauen.js win x64; else node .github/scripts/wireproxy-bauen.js mac x64 arm64; fi
+
       - name: Katti bauen
         shell: bash
         run: |

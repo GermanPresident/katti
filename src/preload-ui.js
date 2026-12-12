@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('kattiUI', {
   translate: () => send('ui:translate'),
   translateMenu: () => send('ui:translate-menu'),
   popupMenu: (x, y) => send('ui:popup-menu', Math.round(x), Math.round(y)),
+  vpnMenu: (x, y) => send('ui:vpn-menu', Math.round(x), Math.round(y)),
   back: () => send('ui:back'),
   forward: () => send('ui:forward'),
   reload: () => send('ui:reload'),

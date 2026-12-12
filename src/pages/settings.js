@@ -282,8 +282,72 @@
     $('#translateclear').disabled = !st.files;
   }
 
+  // ── Katti-VPN ──
+  function vpnMsg(text, kind) {
+    const el = $('#vpnmsg');
+    el.hidden = !text;
+    el.textContent = text || '';
+    el.className = 'text small ' + (kind || '');
+  }
+  function renderVpn(v) {
+    if (!v) return;
+    const st = $('#vpnstate');
+    const phase = v.enabled ? v.phase : 'aus';
+    st.className = phase === 'verbunden' ? 'vpnstate-on' : phase === 'fehler' ? 'vpnstate-bad' : '';
+    st.textContent = !v.available ? 'Der VPN-Baustein fehlt in dieser Katti-Version.'
+      : !v.profiles.length ? 'Noch nicht eingerichtet – füge unten eine WireGuard-Datei hinzu.'
+      : phase === 'aus' ? 'Aus.'
+      : phase === 'verbunden' ? `Verbunden${v.profile ? ' mit ' + v.profile : ''}${v.ip ? ' · deine Adresse: ' + v.ip : ''}${v.land ? ' (' + v.land + ')' : ''}`
+      : phase === 'fehler' ? `Nicht verbunden – Not-Aus aktiv. ${v.error || ''}`
+      : 'Verbindet …';
+    const on = $('#vpnon');
+    on.checked = !!v.enabled;
+    on.disabled = !v.available || !v.profiles.length;
+    const box = $('#vpnprofiles');
+    box.textContent = '';
+    for (const p of v.profiles) {
+      const row = document.createElement('div');
+      row.className = 'vpnprofile';
+      const radio = document.createElement('input');
+      radio.type = 'radio'; radio.name = 'vpnprofile'; radio.checked = p.id === v.active;
+      radio.title = 'Diesen Server benutzen';
+      radio.addEventListener('change', async () => renderVpn(await katti.vpnSelect(p.id)));
+      const text = document.createElement('div');
+      text.className = 'grow';
+      const name = document.createElement('b'); name.textContent = p.name;
+      const sub = document.createElement('small'); sub.textContent = p.endpoint;
+      text.append(name, sub);
+      const del = document.createElement('button');
+      del.className = 'btn small'; del.textContent = 'Löschen';
+      del.addEventListener('click', async () => {
+        if (!confirm(`VPN-Verbindung „${p.name}“ löschen?`)) return;
+        renderVpn(await katti.vpnRemove(p.id));
+      });
+      row.append(radio, text, del);
+      box.appendChild(row);
+    }
+    const logLines = (v.log || []).join('\n');
+    $('#vpnlogbox').hidden = !logLines;
+    $('#vpnlog').textContent = logLines;
+  }
+  async function addVpn(text, fileName) {
+    vpnMsg('Prüfe die Datei …');
+    const res = await katti.vpnAdd(text, fileName || '');
+    if (!res || !res.ok) return vpnMsg((res && res.error) || 'Das hat nicht geklappt.', 'bad');
+    renderVpn(res.status);
+    vpnMsg(`✓ „${res.profile.name}“ hinzugefügt.${res.status.enabled ? '' : ' Schalte das VPN oben ein.'}`, 'good');
+    $('#vpnpaste').value = '';
+    $('#vpnpastebox').hidden = true;
+  }
+  async function readFile(file) {
+    if (!file) return;
+    if (file.size > 20000) return vpnMsg('Die Datei ist zu groß für eine WireGuard-Datei.', 'bad');
+    addVpn(await file.text(), file.name);
+  }
+
   function render() {
     renderTranslate().catch(() => {});
+    renderVpn(cfg.vpn);
     const name = $('#name');
     if (document.activeElement !== name) name.value = cfg.name || '';
     $('#restore').checked = !!cfg.restoreSession;
@@ -314,6 +378,24 @@
   $('#budget').addEventListener('change', (e) => save({ tabBudget: Number(e.target.value) }));
   $('#sleep').addEventListener('change', (e) => save({ sleepHours: Number(e.target.value) }));
   $('#translateto').addEventListener('change', (e) => save({ translateTo: e.target.value }));
+  $('#vpnon').addEventListener('change', async (e) => {
+    const res = await katti.vpnEnable(e.target.checked);
+    if (res && res.error) vpnMsg(res.error, 'bad');
+    renderVpn(res);
+  });
+  $('#vpnfile').addEventListener('change', (e) => { readFile(e.target.files[0]); e.target.value = ''; });
+  $('#vpnpastebtn').addEventListener('click', () => { $('#vpnpastebox').hidden = !$('#vpnpastebox').hidden; $('#vpnpaste').focus(); });
+  $('#vpnpastesave').addEventListener('click', () => addVpn($('#vpnpaste').value, ''));
+  const drop = $('#vpnadd');
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('drag'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault();
+    drop.classList.remove('drag');
+    readFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+  });
+  // Solange die Seite offen ist, den VPN-Stand frisch halten.
+  setInterval(async () => { if (!document.hidden) { try { renderVpn(await katti.vpnStatus()); } catch { /* egal */ } } }, 2000);
   $('#translateclear').addEventListener('click', async () => {
     if (!confirm('Alle geladenen Sprachpakete löschen? Beim nächsten Übersetzen werden sie neu geladen.')) return;
     const st = await katti.translateClear();

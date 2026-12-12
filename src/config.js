@@ -29,6 +29,7 @@ const DEFAULTS = {
   sleepHours: 6,
   translateTo: 'de',
   strictSites: [],
+  vpn: { enabled: false, active: '', profiles: [] },
   popupAllowSites: [],
   dns: 'aus',
   dnsCustom: '',

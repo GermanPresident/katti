@@ -608,6 +608,67 @@ async function popupTest(k) {
   server.close();
 }
 
+// Katti-VPN mit einem echten WireGuard-Server (im Test-Rechner eingerichtet).
+async function vpnTest(k) {
+  const fs = require('fs');
+  const conf = fs.readFileSync(process.env.KATTI_TEST_WG, 'utf8');
+  ok(!!k.vpn.binary(), 'VPN: Baustein (wireproxy) ist dabei', k.vpn.binary());
+  let err = '';
+  try { k.vpn.addProfile('[Interface]\nAddress = 10.0.0.2/32\n\n[Peer]\nEndpoint = 1.2.3.4:51820\n', 'kaputt.conf'); } catch (e) { err = e.message; }
+  ok(/Schlüssel|WireGuard/.test(err), 'VPN: kaputte Datei wird abgelehnt', err);
+
+  const set = k.openKattiPage('katti://einstellungen/#vpn');
+  await settle(set.wc);
+  await sleep(800);
+  await js(set.wc, `(() => { document.querySelector('#vpnpastebtn').click(); document.querySelector('#vpnpaste').value = ${JSON.stringify(conf)}; document.querySelector('#vpnpastesave').click(); return true; })()`);
+  await waitFor(() => k.vpn.status().profiles.length === 1, 5000);
+  ok(k.vpn.status().profiles.length === 1, 'VPN: WireGuard-Datei über die Einstellungen hinzugefügt', JSON.stringify(k.vpn.status().profiles));
+  const stored = JSON.stringify(k.config.get().vpn || {});
+  ok(!/PrivateKey/.test(stored), 'VPN: Schlüssel wird nur verschlüsselt gespeichert');
+
+  const started = Date.now();
+  await js(set.wc, "(() => { const s = document.querySelector('#vpnon'); s.checked = true; s.dispatchEvent(new Event('change')); return true; })()");
+  await waitFor(() => ['verbunden', 'fehler'].includes(k.vpn.status().phase), 40000, 500);
+  let st = k.vpn.status();
+  ok(st.phase === 'verbunden', 'VPN: Tunnel steht (WireGuard-Handschlag)', `${Math.round((Date.now() - started) / 1000)} s · ${JSON.stringify({ phase: st.phase, error: st.error, log: st.log })}`);
+
+  const t = k.createTab('http://10.77.0.1:8077/', { activate: true });
+  await settle(t.wc);
+  await sleep(500);
+  const body = await js(t.wc, 'document.body ? document.body.innerText : ""');
+  ok(/VPN-OK von 10\.77\.0\.2/.test(body), 'VPN: Verkehr läuft durch den Tunnel', body);
+  const leakTest = async (url) => {
+    try {
+      const res = await session.defaultSession.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      return `offen (${res.status})`;
+    } catch (e) { return 'gesperrt'; }
+  };
+  const direct = await leakTest('https://example.com/');
+  ok(direct === 'gesperrt', 'VPN: kein Weg am Tunnel vorbei', direct);
+  ok(t.wc.getWebRTCIPHandlingPolicy() === 'disable_non_proxied_udp', 'VPN: WebRTC verrät die echte Adresse nicht', t.wc.getWebRTCIPHandlingPolicy());
+  const ui = k.win().webContents;
+  await sleep(300);
+  const btn = await js(ui, "(() => { const b = document.querySelector('#vpnbtn'); return { cls: b.className, text: b.textContent.trim() }; })()");
+  ok(/verbunden/.test(btn.cls), 'VPN: Knopf in der Leiste zeigt „an“', JSON.stringify(btn));
+  await shotAll('19-vpn', k);
+
+  // Not-Aus: Baustein stürzt ab → nichts geht mehr raus, auch nicht direkt.
+  k.vpn.simulateCrash();
+  await waitFor(() => k.vpn.status().phase === 'fehler', 5000, 100);
+  ok(k.vpn.status().phase === 'fehler', 'VPN-Not-Aus: Absturz wird bemerkt', k.vpn.status().error);
+  const afterCrash = await leakTest('https://example.com/');
+  ok(afterCrash === 'gesperrt', 'VPN-Not-Aus: ohne Tunnel geht nichts ins Internet', afterCrash);
+  await shotAll('20-vpn-notaus', k);
+  await waitFor(() => k.vpn.status().phase === 'verbunden', 30000, 500);
+  ok(k.vpn.status().phase === 'verbunden', 'VPN: verbindet sich nach dem Absturz von selbst neu', k.vpn.status().phase);
+
+  await k.vpn.setEnabled(false);
+  await sleep(800);
+  const off = await leakTest('https://example.com/');
+  ok(/offen/.test(off), 'VPN aus: normale Verbindung wieder da', off);
+  ok(t.wc.getWebRTCIPHandlingPolicy() === 'default', 'VPN aus: WebRTC wieder normal', t.wc.getWebRTCIPHandlingPolicy());
+}
+
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
@@ -617,6 +678,7 @@ async function run(k) {
     if (process.argv.includes('--yt-attrappe')) await ytAttrappe(k);
     else if (process.argv.includes('--neues')) await neueFunktionen(k);
     else if (process.argv.includes('--popups')) await popupTest(k);
+    else if (process.argv.includes('--vpn')) await vpnTest(k);
     else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {

@@ -151,3 +151,21 @@ select.field.narrow { max-width: 320px; }
 /* Lange Beschriftung darf die Auswahl nicht zusammendrücken. */
 .line > select.field { flex: 0 0 auto; min-width: 240px; }
 .line > .label { flex: 1 1 auto; min-width: 0; }
+
+/* Katti-VPN */
+.vpnactions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+label.btn { display: inline-flex; align-items: center; cursor: pointer; }
+.vpnpaste { width: 100%; min-height: 140px; margin-top: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; resize: vertical; }
+#vpnmsg.bad { color: #ff8a7a; }
+#vpnmsg.good { color: #8fdc8f; }
+#vpnadd.drag { border-color: var(--accent); background: rgba(255, 154, 60, 0.08); }
+.vpnguide { margin-top: 12px; font-size: 13px; }
+.vpnguide summary { cursor: pointer; color: var(--accent); }
+.vpnguide ol { padding-left: 20px; line-height: 1.6; }
+.vpnlog { white-space: pre-wrap; font-size: 11px; opacity: 0.8; max-height: 160px; overflow: auto; }
+.vpnprofile { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.vpnprofile input[type=radio] { accent-color: var(--accent); }
+.vpnprofile .grow { flex: 1; min-width: 0; }
+.vpnprofile small { display: block; opacity: 0.65; }
+.vpnstate-on { color: #5ad37a; font-weight: 600; }
+.vpnstate-bad { color: #ff8a7a; font-weight: 600; }

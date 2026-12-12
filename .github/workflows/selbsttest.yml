@@ -35,6 +35,15 @@ jobs:
       - name: Tor holen
         run: node .github/scripts/tor-holen.js linux x64
 
+      - name: Go einrichten (für den VPN-Baustein)
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: VPN-Baustein (wireproxy) bauen
+        run: node .github/scripts/wireproxy-bauen.js linux x64
+
       - name: Electron laden & Chromium-Sandbox einrichten
         run: |
           if [ -f node_modules/electron/install.js ]; then node node_modules/electron/install.js || true; fi
@@ -115,4 +124,45 @@ jobs:
           echo "Electron-Exitcode: $code"
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-6.log || exit 1
           grep -q "SELBSTTEST BEENDET" selbsttest-6.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Selbsttest – Katti-VPN mit echtem WireGuard-Server
+        if: always()
+        run: |
+          set +e
+          sudo apt-get install -y -qq wireguard-tools > /dev/null 2>&1
+          sudo modprobe wireguard || true
+          cd /tmp
+          umask 077
+          wg genkey > s.key; wg pubkey < s.key > s.pub
+          wg genkey > c.key; wg pubkey < c.key > c.pub
+          sudo ip link add wg0 type wireguard || { echo "Kein WireGuard im Test-Rechner"; exit 1; }
+          sudo ip addr add 10.77.0.1/24 dev wg0
+          sudo wg set wg0 listen-port 51820 private-key /tmp/s.key peer "$(cat c.pub)" allowed-ips 10.77.0.2/32
+          sudo ip link set wg0 up
+          cat > /tmp/echo.py <<'PY'
+          import http.server
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  body = ('VPN-OK von ' + self.client_address[0]).encode()
+                  self.send_response(200)
+                  self.send_header('content-type', 'text/plain; charset=utf-8')
+                  self.send_header('content-length', str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+              def log_message(self, *a):
+                  pass
+          http.server.HTTPServer(('10.77.0.1', 8077), H).serve_forever()
+          PY
+          sed -i 's/^          //' /tmp/echo.py
+          python3 /tmp/echo.py &
+          sleep 1
+          printf '[Interface]\nPrivateKey = %s\nAddress = 10.77.0.2/32\nDNS = 10.77.0.1\n\n[Peer]\nPublicKey = %s\nEndpoint = 127.0.0.1:51820\nAllowedIPs = 0.0.0.0/0\n' "$(cat c.key)" "$(cat s.pub)" > /tmp/katti-test.conf
+          cd "$GITHUB_WORKSPACE"
+          KATTI_TEST_WG=/tmp/katti-test.conf xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --vpn 2>&1 | tee selbsttest-7.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          sudo wg show
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-7.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-7.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }

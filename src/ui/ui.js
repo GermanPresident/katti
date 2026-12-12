@@ -14,6 +14,7 @@
     translate: '<path d="M4 5h9"/><path d="M8.5 3v2"/><path d="M11 5c-.9 4-3.4 7-7 8.5"/><path d="M6 8.5c1.2 2 3 3.5 5.2 4.3"/><path d="M13 21l4-9 4 9"/><path d="M14.4 18h5.2"/>',
     star: '<path d="M12 3.6l2.55 5.2 5.75.83-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.63l5.75-.83z"/>',
     shield: '<path d="M12 3l7.5 3v5.6c0 4.5-3.1 8.2-7.5 9.6-4.4-1.4-7.5-5.1-7.5-9.6V6z"/>',
+    globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17"/><path d="M12 3.5c2.4 2.4 3.6 5.2 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.2-3.6-8.5s1.2-6.1 3.6-8.5z"/>',
     shieldOff: '<path d="M12 3l7.5 3v5.6c0 4.5-3.1 8.2-7.5 9.6-4.4-1.4-7.5-5.1-7.5-9.6V6z"/><path d="M4 4l16 16"/>',
     spark: '<path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z"/>',
     dots: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
@@ -249,6 +250,11 @@
   $('#translate').addEventListener('contextmenu', (e) => { e.preventDefault(); api.translateMenu(); });
   $('#zoom').addEventListener('click', () => api.zoomReset());
   $('#ki').addEventListener('click', () => api.toggleSidebar());
+  $('#vpnbtn .ico').innerHTML = icon('globe');
+  $('#vpnbtn').addEventListener('click', () => {
+    const r = $('#vpnbtn').getBoundingClientRect();
+    api.vpnMenu(r.left, r.bottom + 4);
+  });
   $('#popupchip').addEventListener('click', () => {
     const r = $('#popupchip').getBoundingClientRect();
     api.popupMenu(r.left, r.bottom + 4);
@@ -417,6 +423,23 @@
       : `Seite auf ${tr.toName} übersetzen (Strg+Umschalt+U) – Rechtsklick: mehr`;
   }
 
+  // ── VPN-Knopf ──
+  function renderVpn(v) {
+    const btn = $('#vpnbtn');
+    const st = v || { phase: 'aus', enabled: false, available: true, profiles: [] };
+    btn.className = 'vpnbtn ' + (st.enabled ? st.phase : 'aus');
+    const label = $('#vpnlabel');
+    if (!st.enabled) label.textContent = 'VPN';
+    else if (st.phase === 'verbunden') label.textContent = 'VPN' + (st.code ? ' · ' + st.code : ' an');
+    else if (st.phase === 'fehler') label.textContent = 'VPN !';
+    else label.textContent = 'VPN …';
+    btn.title = !st.enabled
+      ? (st.profiles && st.profiles.length ? 'VPN ist aus – klicken zum Einschalten' : 'Katti-VPN einrichten (kostenlos möglich)')
+      : st.phase === 'verbunden' ? `VPN ist an${st.profile ? ' (' + st.profile + ')' : ''}${st.ip ? ' – deine Adresse: ' + st.ip : ''}${st.land ? ', ' + st.land : ''}`
+      : st.phase === 'fehler' ? `VPN nicht verbunden – Not-Aus: nichts geht raus. ${st.error || ''}`
+      : 'VPN verbindet … bis dahin geht nichts ins Internet';
+  }
+
   // ── Hinweis „Pop-up blockiert“ ──
   function renderPopup(a) {
     const chip = $('#popupchip');
@@ -437,6 +460,7 @@
     renderSound(s);
     renderTranslate(s.active);
     renderPopup(s.active);
+    renderVpn(s.vpn);
 
     const a = s.active;
     $('#back').disabled = !(a && a.canGoBack);

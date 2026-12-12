@@ -64,6 +64,43 @@
       </div>
     </section>
 
+    <section class="card" id="vpn">
+      <h2>Katti-VPN 🔒</h2>
+      <p class="text small">Ein echter WireGuard-Tunnel nur für Katti. Webseiten sehen dann die Adresse des VPN-Servers statt deiner, und dein WLAN oder Internetanbieter sieht nicht mehr, was du aufrufst. <b>Not-Aus:</b> Fällt der Tunnel aus, lässt Katti nichts mehr ins Internet – es geht nie heimlich ohne VPN weiter.</p>
+      <div class="line">
+        <span class="label">VPN <small id="vpnstate">Noch nicht eingerichtet.</small></span>
+        <label class="switch"><input id="vpnon" type="checkbox"><span></span></label>
+      </div>
+      <div id="vpnprofiles"></div>
+      <div class="proxybox" id="vpnadd">
+        <p class="text small" style="margin-top:0"><b>VPN-Verbindung hinzufügen:</b> Zieh eine WireGuard-Datei (<code>.conf</code>) hierher oder wähl sie aus.</p>
+        <div class="vpnactions">
+          <label class="btn primary small" for="vpnfile">WireGuard-Datei wählen</label>
+          <input id="vpnfile" type="file" accept=".conf,text/plain" hidden>
+          <button id="vpnpastebtn" class="btn small">Text einfügen</button>
+        </div>
+        <div id="vpnpastebox" hidden>
+          <textarea id="vpnpaste" class="field vpnpaste" spellcheck="false" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = …&#10;&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = …"></textarea>
+          <button id="vpnpastesave" class="btn primary small">Hinzufügen</button>
+        </div>
+        <p id="vpnmsg" class="text small" hidden></p>
+        <details class="vpnguide">
+          <summary>Kostenlos mit Proton VPN – so geht's (3 Minuten)</summary>
+          <ol>
+            <li>Leg ein kostenloses Konto an: <a href="https://account.protonvpn.com/signup?plan=free" target="_blank">Proton VPN Free</a> (Schweizer Anbieter, unbegrenztes Datenvolumen, speichert keine Verlaufsdaten).</li>
+            <li>Geh auf <a href="https://account.protonvpn.com/downloads" target="_blank">account.protonvpn.com → Downloads</a> und scroll zu <b>WireGuard-Konfiguration</b>.</li>
+            <li>Gib einen Namen ein (z. B. „Katti“), wähl als Plattform <b>Router</b>, dann einen kostenlosen Server und klick auf <b>Erstellen</b> und <b>Herunterladen</b>.</li>
+            <li>Zieh die heruntergeladene <code>.conf</code>-Datei hier hinein – fertig. Für mehrere Länder einfach mehrere Dateien hinzufügen.</li>
+          </ol>
+          <p class="text small">Andere Anbieter mit WireGuard-Dateien gehen genauso, z. B. Mullvad, IVPN, Surfshark, Windscribe oder ein eigener Server.</p>
+        </details>
+      </div>
+      <details class="vpnguide" id="vpnlogbox" hidden>
+        <summary>Technische Meldungen</summary>
+        <pre id="vpnlog" class="vpnlog"></pre>
+      </details>
+    </section>
+
     <section class="card" id="uebersetzen">
       <h2>Übersetzen</h2>
       <p class="text small">Der Knopf <b>文A</b> in der Adressleiste übersetzt die ganze Seite. Das passiert auf deinem Rechner mit derselben Technik wie in Firefox – der Seitentext wird an niemanden geschickt. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) von Mozilla.</p>
