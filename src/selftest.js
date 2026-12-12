@@ -222,7 +222,15 @@ async function phase1(k) {
     if (ready) {
       await waitFor(() => String(tt.wc.getURL()).includes('check.torproject.org'), 20000);
       await settle(tt.wc, 60000);
-      const body = await js(tt.wc, 'document.body ? document.body.innerText : ""').catch(() => '');
+      let body = await js(tt.wc, 'document.body ? document.body.innerText : ""').catch(() => '');
+      // Erste Tor-Wege brechen manchmal ab – wie ein Mensch: noch mal laden.
+      for (let i = 0; i < 2 && !/"IsTor"/.test(body); i++) {
+        console.log('SELBSTTEST Info: Tor-Seite noch mal laden –', body.slice(0, 60));
+        k.loadInTab(tt, 'https://check.torproject.org/api/ip');
+        await sleep(1500);
+        await settle(tt.wc, 60000);
+        body = await js(tt.wc, 'document.body ? document.body.innerText : ""').catch(() => '');
+      }
       ok(/"IsTor"\s*:\s*true/.test(body), 'Tor-Tab surft wirklich über Tor', body.slice(0, 120));
       await shotAll('12-tor', k);
     }
