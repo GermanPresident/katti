@@ -98,6 +98,18 @@ process.on('unhandledRejection', (reason) => {
   console.error('[Katti] Unbehandelter Fehler:', (reason && reason.stack) || reason);
 });
 
+// Ein Programmfehler soll Katti nicht mit einem Fenster einfrieren: aufschreiben und weiterlaufen.
+process.on('uncaughtException', (err) => {
+  const text = (err && err.stack) || String(err);
+  console.error('[Katti] Programmfehler:', text);
+  try {
+    const f = path.join(app.getPath('userData'), 'katti-fehler.log');
+    if (fs.existsSync(f) && fs.statSync(f).size > 512 * 1024) fs.renameSync(f, f + '.alt');
+    fs.appendFileSync(f, `${new Date().toISOString()} ${app.getVersion()}\n${text}\n\n`);
+  } catch { /* egal */ }
+  if (process.argv.includes('--katti-selbsttest')) { console.log('SELBSTTEST ✗ Programmfehler: ' + text.split('\n')[0]); app.exit(3); }
+});
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'katti', privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
@@ -135,8 +147,8 @@ let round = null; // Aufräumrunde: { queue: [tabIds], pos, done, korb, kept }
 let banner = null; // Katti-Hinweis oben: { kind, text, actions: [{ id, label }] }
 let lastNag = 0;
 let peakTabs = 0;
-let quitting = false;
-const startCookieBanner = require('./config').get().cookieBanner !== false; // Katti fährt herunter: keine neuen Tabs mehr anlegen
+let quitting = false; // Katti fährt herunter: keine neuen Tabs mehr anlegen
+let startCookieBanner = true; // so wurde der Werbeblocker beim Start geladen
 
 // ── Hilfsfunktionen ──────────────────────────────────────────
 function hostOf(url) {
@@ -2329,6 +2341,7 @@ function selftestApi() {
 // ── Start ────────────────────────────────────────────────────
 async function start() {
   config.load();
+  startCookieBanner = config.get().cookieBanner !== false;
   history.load();
   bookmarks.load();
   defaultBrowser.refresh().catch(() => {});
