@@ -1,0 +1,41 @@
+name: Probe
+on:
+  push:
+    branches: [probe3]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: node .github/scripts/wireproxy-bauen.js linux x64
+      - run: |
+          set -x
+          sudo apt-get install -y -qq wireguard-tools > /dev/null 2>&1
+          sudo modprobe wireguard; lsmod | grep wireguard
+          cd /tmp; umask 077
+          wg genkey > s.key; wg pubkey < s.key > s.pub; wg genkey > c.key; wg pubkey < c.key > c.pub
+          sudo ip link add wg0 type wireguard
+          sudo ip addr add 10.77.0.1/24 dev wg0
+          sudo wg set wg0 listen-port 51820 private-key /tmp/s.key peer "$(cat c.pub)" allowed-ips 10.77.0.2/32
+          sudo ip link set wg0 up
+          sudo wg show
+          ss -ulpn | grep 51820 || sudo ss -ulpn | grep 51820
+          python3 -m http.server 8077 --bind 10.77.0.1 > /dev/null 2>&1 &
+          sleep 1
+          ETH=$(ip -4 route get 1.1.1.1 | grep -oP 'src \K[\d.]+')
+          echo "eth: $ETH"
+          for EP in 127.0.0.1 $ETH; do
+            printf '[Interface]\nPrivateKey = %s\nAddress = 10.77.0.2/32\nDNS = 10.77.0.1\n\n[Peer]\nPublicKey = %s\nEndpoint = %s:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n\n[Socks5]\nBindAddress = 127.0.0.1:25344\n' "$(cat c.key)" "$(cat s.pub)" "$EP" > /tmp/w.conf
+            $GITHUB_WORKSPACE/vendor/wireproxy/linux-x64/wireproxy -c /tmp/w.conf -i 127.0.0.1:9080 > /tmp/wp-$EP.log 2>&1 &
+            WP=$!
+            sleep 3
+            curl -s -m 10 --socks5-hostname 127.0.0.1:25344 http://10.77.0.1:8077/ | head -3; echo "curl exit $?"
+            curl -s -m 3 http://127.0.0.1:9080/metrics | head -20
+            sudo wg show
+            kill $WP; sleep 1
+            echo "--- log $EP"; head -30 /tmp/wp-$EP.log
+          done
