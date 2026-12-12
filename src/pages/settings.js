@@ -72,6 +72,13 @@
   function renderAdblock() {
     $('#adblock').checked = !!cfg.adblock;
     $('#ytblock').checked = cfg.youtubeAdblock !== false;
+    $('#cookiebanner').checked = cfg.cookieBanner !== false;
+    $('#httpsonly').checked = cfg.httpsOnly !== false;
+    $('#danger').checked = cfg.dangerProtection !== false;
+    const ds = cfg.dangerStatus || {};
+    $('#dangerinfo').textContent = ds.ready
+      ? `Blockt ${ds.count.toLocaleString('de-DE')} bekannte Schadsoftware- und Betrugsseiten (Listen von malware-filter, die auch uBlock Origin nutzt). Täglich aktualisiert.`
+      : 'Blockt bekannte Schadsoftware- und Betrugsseiten. Die Liste wird gerade geladen …';
     const st = cfg.adblockStatus || {};
     let text = 'Aus';
     if (st.enabled) {
@@ -366,6 +373,9 @@
   $('#name').addEventListener('change', (e) => save({ name: e.target.value }));
   $('#adblock').addEventListener('change', (e) => save({ adblock: e.target.checked }));
   $('#ytblock').addEventListener('change', (e) => save({ youtubeAdblock: e.target.checked }));
+  $('#cookiebanner').addEventListener('change', (e) => save({ cookieBanner: e.target.checked }));
+  $('#httpsonly').addEventListener('change', (e) => save({ httpsOnly: e.target.checked }));
+  $('#danger').addEventListener('change', (e) => save({ dangerProtection: e.target.checked }));
   $('#restore').addEventListener('change', (e) => save({ restoreSession: e.target.checked }));
   $('#sidebarurl').addEventListener('change', async (e) => {
     await save({ sidebarUrl: e.target.value });
@@ -378,6 +388,23 @@
   $('#budget').addEventListener('change', (e) => save({ tabBudget: Number(e.target.value) }));
   $('#sleep').addEventListener('change', (e) => save({ sleepHours: Number(e.target.value) }));
   $('#translateto').addEventListener('change', (e) => save({ translateTo: e.target.value }));
+  async function renderDefault() {
+    try {
+      const r = await katti.defaultBrowser('pruefen');
+      $('#defaultstate').textContent = r && r.isDefault
+        ? '✓ Katti ist dein Standardbrowser.'
+        : 'Links aus E-Mails und anderen Programmen öffnen sich dann in Katti.';
+      $('#makedefault').hidden = !!(r && r.isDefault);
+    } catch { /* egal */ }
+  }
+  renderDefault();
+  $('#makedefault').addEventListener('click', async () => {
+    const r = await katti.defaultBrowser('setzen');
+    $('#defaultstate').textContent = !r || !r.ok
+      ? ((r && r.error) || 'Das hat nicht geklappt.')
+      : r.settings ? 'Windows-Einstellungen sind offen: Dort bei Katti auf „Als Standard festlegen“ klicken.' : '✓ Erledigt.';
+    setTimeout(renderDefault, 15000);
+  });
   $('#vpnon').addEventListener('change', async (e) => {
     const res = await katti.vpnEnable(e.target.checked);
     if (res && res.error) vpnMsg(res.error, 'bad');

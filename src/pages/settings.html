@@ -53,7 +53,24 @@
         <span class="label">YouTube-Spezialblocker <small>Entfernt Werbung vor und in Videos, spult durchgerutschte Spots vor und blendet Werbekästen aus.</small></span>
         <label class="switch"><input id="ytblock" type="checkbox"><span></span></label>
       </div>
-      <p class="text small">Nutzt die Filterlisten von EasyList &amp; Co. über den Ghostery-Adblocker. Falls eine Seite nicht richtig funktioniert, kannst du den Blocker über das Schild-Symbol kurz ausschalten.</p>
+      <div class="line">
+        <span class="label">Cookie-Banner ausblenden <small>Blendet „Wir verwenden Cookies“-Fenster aus, wo es geht (gilt nach einem Neustart).</small></span>
+        <label class="switch"><input id="cookiebanner" type="checkbox"><span></span></label>
+      </div>
+      <p class="text small">Nutzt dieselben Filterlisten wie uBlock Origin, dazu EasyList und EasyPrivacy, über den Ghostery-Adblocker. Falls eine Seite nicht richtig funktioniert, kannst du den Blocker über das Schild-Symbol kurz ausschalten.</p>
+    </section>
+
+    <section class="card" id="sicherheit">
+      <h2>Sicherheit</h2>
+      <div class="line">
+        <span class="label">Nur verschlüsselte Verbindungen (HTTPS) <small>Unverschlüsselte Adressen stellt Katti automatisch auf https um. Bietet eine Seite das nicht an, fragt Katti nach.</small></span>
+        <label class="switch"><input id="httpsonly" type="checkbox"><span></span></label>
+      </div>
+      <div class="line">
+        <span class="label">Vor gefährlichen Seiten warnen <small id="dangerinfo">Blockt bekannte Schadsoftware- und Betrugsseiten (Listen von malware-filter, die auch uBlock Origin nutzt).</small></span>
+        <label class="switch"><input id="danger" type="checkbox"><span></span></label>
+      </div>
+      <p class="text small">Mehr Schutz: <b>Katti-VPN</b> weiter oben, <b>Pop-up-Schutz</b> über das Schild, <b>DNS über HTTPS</b> unter „VPN, Tor &amp; Verbindung“.</p>
     </section>
 
     <section class="card">
@@ -99,6 +116,18 @@
         <summary>Technische Meldungen</summary>
         <pre id="vpnlog" class="vpnlog"></pre>
       </details>
+    </section>
+
+    <section class="card" id="standard">
+      <h2>Katti als Hauptbrowser</h2>
+      <div class="line">
+        <span class="label">Standardbrowser <small id="defaultstate">Links aus E-Mails und anderen Programmen öffnen sich dann in Katti.</small></span>
+        <span class="actions"><button id="makedefault" class="btn primary small">Als Standard festlegen</button></span>
+      </div>
+      <div class="line">
+        <span class="label">Umzug von Opera, Edge oder Chrome <small>Lesezeichen und Verlauf mit einem Klick übernehmen.</small></span>
+        <span class="actions"><a class="btn small" href="katti://lesezeichen/">Lesezeichen &amp; Import</a></span>
+      </div>
     </section>
 
     <section class="card" id="uebersetzen">

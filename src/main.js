@@ -22,6 +22,9 @@ const extensions = require('./extensions');
 const translate = require('./translate');
 const popups = require('./popups');
 const vpn = require('./vpn');
+const shield = require('./shield');
+const bookmarks = require('./bookmarks');
+const defaultBrowser = require('./defaultbrowser');
 
 // Nur für den Selbsttest: eine YouTube-Attrappe auf dem eigenen Rechner statt der echten Seite.
 if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--yt-attrappe')) {
@@ -39,9 +42,11 @@ const PAGE_FILES = {
   verlauf: 'history.html',
   korb: 'korb.html',
   erweiterungen: 'extensions.html',
-  tor: 'tor.html'
+  tor: 'tor.html',
+  lesezeichen: 'bookmarks.html'
 };
 const HISTORY_PAGE = 'katti://verlauf/';
+const BOOKMARKS_PAGE = 'katti://lesezeichen/';
 const KORB_PAGE = 'katti://korb/';
 const EXT_PAGE = 'katti://erweiterungen/';
 const WEBSTORE = 'https://chromewebstore.google.com/';
@@ -130,7 +135,8 @@ let round = null; // Aufräumrunde: { queue: [tabIds], pos, done, korb, kept }
 let banner = null; // Katti-Hinweis oben: { kind, text, actions: [{ id, label }] }
 let lastNag = 0;
 let peakTabs = 0;
-let quitting = false; // Katti fährt herunter: keine neuen Tabs mehr anlegen
+let quitting = false;
+const startCookieBanner = require('./config').get().cookieBanner !== false; // Katti fährt herunter: keine neuen Tabs mehr anlegen
 
 // ── Hilfsfunktionen ──────────────────────────────────────────
 function hostOf(url) {
@@ -435,6 +441,18 @@ function wireTab(tab) {
     if (!isMainFrame || code === -3 || !url || url.startsWith('katti:')) return;
     tab.loadFailed = url;
     const q = new URLSearchParams({ url, code: String(code), desc: String(desc || '') });
+    const hit = dangerHit.get(wc.id);
+    if (code === -20 && hit && hostOfUrl(hit.url) === hostOfUrl(url)) {
+      q.set('code', 'gefahr');
+      q.set('art', hit.kind);
+      dangerHit.delete(wc.id);
+    }
+    const up = upgraded.get(wc.id);
+    if (up && hostOfUrl(up.https) === hostOfUrl(url) && (HTTPS_FAIL.has(code) || (code <= -200 && code > -300))) {
+      q.set('code', 'kein-https');
+      q.set('http', up.http);
+      upgraded.delete(wc.id);
+    }
     const v = vpn.status();
     if (v.enabled && v.phase !== 'verbunden') q.set('vpn', v.phase === 'fehler' ? 'fehler' : 'verbindet');
     wc.loadURL('katti://fehler/?' + q.toString()).catch(() => {});
@@ -480,6 +498,46 @@ function wireTab(tab) {
   wc.on('context-menu', (_e, params) => showContextMenu(wc, params, tab));
   wc.on('before-input-event', shortcutHandler(wc));
 }
+
+// ── Schutz: Gefahrenseiten & Nur-HTTPS (läuft vor dem Werbeblocker) ──
+const httpAllowed = new Set();   // Hosts, die in dieser Sitzung unverschlüsselt dürfen
+const dangerAllowed = new Set(); // Hosts, die der Nutzer trotz Warnung öffnen wollte
+const upgradeLog = new Map();
+const upgraded = new Map();      // webContentsId → { http, https }
+const dangerHit = new Map();     // webContentsId → { url, kind }
+const HTTPS_FAIL = new Set([-100, -101, -102, -104, -107, -109, -113, -118, -324, -501]);
+
+function requestGuard(d) {
+  if (d.resourceType !== 'mainFrame' && d.resourceType !== 'subFrame') return null;
+  let u;
+  try { u = new URL(d.url); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  const host = u.hostname.toLowerCase();
+  const c = config.get();
+  if (c.dangerProtection !== false && !dangerAllowed.has(host)) {
+    const kind = shield.lookup(host);
+    if (kind) {
+      if (typeof d.webContentsId === 'number' && d.resourceType === 'mainFrame') dangerHit.set(d.webContentsId, { url: d.url, kind });
+      return { cancel: true };
+    }
+  }
+  if (d.resourceType === 'mainFrame' && u.protocol === 'http:' && c.httpsOnly !== false && !shield.isLocal(host) &&
+      !host.endsWith('.onion') && !httpAllowed.has(host) && !(c.httpAllowSites || []).includes(host)) {
+    // Leitet die Seite selbst immer wieder auf http zurück, nicht endlos umschalten.
+    const now = Date.now();
+    const log = (upgradeLog.get(host) || []).filter((t) => now - t < 15000);
+    log.push(now);
+    upgradeLog.set(host, log);
+    if (log.length > 3) { httpAllowed.add(host); return null; }
+    u.protocol = 'https:';
+    if (u.port === '80') u.port = '';
+    if (typeof d.webContentsId === 'number') upgraded.set(d.webContentsId, { http: d.url, https: u.toString() });
+    return { redirectURL: u.toString() };
+  }
+  return null;
+}
+
+const hostOfUrl = (s) => { try { return new URL(s).hostname.toLowerCase(); } catch { return ''; } };
 
 // ── Diagnose für YouTube: Antworten der Videoserver pro Tab zählen ──
 const videoStats = new Map();
@@ -807,13 +865,26 @@ function toggleStar() {
   if (!t) return;
   const url = currentUrl(t);
   if (!/^https?:\/\//i.test(url)) return;
-  const links = config.get().quickLinks.slice();
-  const idx = links.findIndex((l) => sameUrl(l.url, url));
-  if (idx >= 0) links.splice(idx, 1);
-  else links.push({ title: String(t.title || hostOf(url)).slice(0, 40), url });
-  config.set({ quickLinks: links.slice(0, 48) });
+  // Stern = Lesezeichen (Schnellzugriffe pflegst du auf der Startseite).
+  bookmarks.toggle(url, String(t.wc && !t.wc.isDestroyed() ? t.wc.getTitle() : t.title || hostOf(url)));
   broadcastConfig();
   scheduleState();
+}
+
+// ── Bild im Bild: das laufende Video in ein kleines Fenster über allem ──
+function pictureInPicture(tab) {
+  if (!alive(tab)) return;
+  const js = `(() => {
+    if (document.pictureInPictureElement) { document.exitPictureInPicture(); return 'aus'; }
+    const vids = [...document.querySelectorAll('video')].filter((v) => v.readyState > 0 && !v.disablePictureInPicture);
+    vids.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight));
+    if (!vids[0]) return 'keins';
+    vids[0].requestPictureInPicture().catch(() => {});
+    return 'an';
+  })()`;
+  tab.wc.executeJavaScript(js, true).then((r) => {
+    if (r === 'keins') setBanner({ kind: 'pip', level: 0, text: 'Auf dieser Seite läuft gerade kein Video für „Bild im Bild“.', actions: [{ id: 'ok', label: 'OK' }] });
+  }).catch(() => {});
 }
 
 
@@ -1153,6 +1224,8 @@ function runAction(action, sourceWc = null) {
     case 'sidebar': toggleSidebar(); break;
     case 'print': if (target) target.print(); break;
     case 'translate': if (tab) startTranslate(tab); break;
+    case 'pip': if (tab) pictureInPicture(tab); break;
+    case 'bookmarks': openKattiPage(BOOKMARKS_PAGE); break;
     case 'zoomin': zoom(tab, 1); break;
     case 'zoomout': zoom(tab, -1); break;
     case 'zoomreset': zoom(tab, 0); break;
@@ -1242,6 +1315,8 @@ function buildAppMenu() {
         { label: 'Neu laden ohne Zwischenspeicher', accelerator: 'CmdOrCtrl+Shift+R', click: act('hardreload') },
         SEP,
         { label: 'Seite übersetzen', accelerator: 'CmdOrCtrl+Shift+U', click: act('translate') },
+        { label: 'Video als Bild im Bild', accelerator: 'Alt+P', click: act('pip') },
+        { label: 'Lesezeichen', accelerator: 'CmdOrCtrl+Shift+O', click: act('bookmarks') },
         SEP,
         { label: 'Vergrößern', accelerator: 'CmdOrCtrl+Plus', click: act('zoomin') },
         { label: 'Verkleinern', accelerator: 'CmdOrCtrl+-', click: act('zoomout') },
@@ -1302,6 +1377,8 @@ function showAppMenu(x, y) {
     },
     { label: 'Drucken …', accelerator: 'CmdOrCtrl+P', click: () => runAction('print') },
     { label: 'Seite übersetzen', accelerator: 'CmdOrCtrl+Shift+U', click: () => runAction('translate') },
+    { label: 'Video als Bild im Bild', accelerator: 'Alt+P', click: () => runAction('pip') },
+    { label: 'Lesezeichen', accelerator: 'CmdOrCtrl+Shift+O', click: () => runAction('bookmarks') },
     SEP,
     { label: 'KI-Seitenleiste', type: 'checkbox', checked: sidebarOpen, accelerator: 'CmdOrCtrl+Shift+K', click: () => runAction('sidebar') },
     { label: 'Vollbild', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => runAction('fullscreen') },
@@ -1675,7 +1752,7 @@ function buildState() {
       canGoForward: !!(h && h.canGoForward()),
       loading: !!t.loading,
       blocked: t.blocked,
-      starred: /^https?:/i.test(url) && cfg.quickLinks.some((l) => sameUrl(l.url, url)),
+      starred: /^https?:/i.test(url) && !!bookmarks.findByUrl(url),
       search: search.matchSearchUrl(url),
       zoom: alive(t) ? Math.round(t.wc.getZoomFactor() * 100) : 100,
       tabKind: t.kind,
@@ -1731,7 +1808,16 @@ function scheduleSessionSave() {
 }
 
 function urlsFromArgs(argv) {
-  return (argv || []).slice(1).filter((a) => /^https?:\/\//i.test(a));
+  const { pathToFileURL } = require('url');
+  const out = [];
+  for (const a of (argv || []).slice(1)) {
+    if (/^https?:\/\//i.test(a)) out.push(a);
+    // Als Standardbrowser bekommt Katti auch Dateien (HTML, PDF) übergeben.
+    else if (/\.(html?|xhtml|pdf|svg)$/i.test(a) && !a.startsWith('-')) {
+      try { if (fs.existsSync(a)) out.push(pathToFileURL(a).toString()); } catch { /* egal */ }
+    }
+  }
+  return out;
 }
 
 function restoreTabs() {
@@ -1783,6 +1869,9 @@ function sanitizePatch(patch) {
   if (Number.isFinite(patch.tabBudget)) out.tabBudget = Math.max(3, Math.min(50, Math.round(patch.tabBudget)));
   if ([0, 24, 48, 72, 168].includes(patch.autoKorbHours)) out.autoKorbHours = patch.autoKorbHours;
   if ([2, 6, 12, 24].includes(patch.sleepHours)) out.sleepHours = patch.sleepHours;
+  if (typeof patch.httpsOnly === 'boolean') out.httpsOnly = patch.httpsOnly;
+  if (typeof patch.dangerProtection === 'boolean') out.dangerProtection = patch.dangerProtection;
+  if (typeof patch.cookieBanner === 'boolean') out.cookieBanner = patch.cookieBanner;
   if (typeof patch.translateTo === 'string' && translate.LANGUAGE_NAMES[translate.normalizeLang(patch.translateTo)]) out.translateTo = translate.normalizeLang(patch.translateTo);
   if (typeof patch.restoreSession === 'boolean') out.restoreSession = patch.restoreSession;
   if (typeof patch.sidebarUrl === 'string') {
@@ -1829,7 +1918,7 @@ function pageConfig() {
     permissions: c.permissions,
     engines: search.publicEngines(),
     adblockStatus: adblock.status(),
-    needsRestart: c.adblock !== adblock.status().enabled,
+    needsRestart: c.adblock !== adblock.status().enabled || (c.adblock && (c.cookieBanner !== false) !== startCookieBanner),
     update: updater.status(),
     widevine: { ...widevine },
     tabBudget: budget(),
@@ -1837,6 +1926,11 @@ function pageConfig() {
     sleepHours: sleepHours(),
     translateTo: translateTarget(),
     vpn: vpn.status(),
+    httpsOnly: config.get().httpsOnly !== false,
+    dangerProtection: config.get().dangerProtection !== false,
+    dangerStatus: shield.status(),
+    cookieBanner: config.get().cookieBanner !== false,
+    httpAllowSites: config.get().httpAllowSites || [],
     translateStorage: translate.storageInfo(),
     net: network.status(),
     stats: tabcare.stats(),
@@ -2101,6 +2195,42 @@ function registerIpc() {
   });
   onPage('page:dns-test', async () => network.testDoh());
   onPage('page:vpn-status', async () => vpn.status());
+  onPage('page:default-browser', async (tab, action) => {
+    if (action === 'setzen') return defaultBrowser.makeDefault();
+    return { isDefault: await defaultBrowser.isDefault() };
+  });
+  onPage('page:bm-list', async () => bookmarks.list());
+  onPage('page:bm-remove', async (tab, id) => { bookmarks.remove(Number(id)); scheduleState(); return bookmarks.list(); });
+  onPage('page:bm-sources', async () => bookmarks.sources());
+  onPage('page:bm-import', async (tab, id, withHistory) => {
+    try {
+      const r = bookmarks.importBookmarks(String(id));
+      let historyCount = 0;
+      let historyError = '';
+      if (withHistory) {
+        try { historyCount = history.importEntries(bookmarks.readHistory(String(id))); } catch (err) { historyError = String((err && err.message) || err); }
+      }
+      scheduleState();
+      return { bookmarks: r.count, history: historyCount, historyError, items: bookmarks.list() };
+    } catch (err) {
+      return { error: String((err && err.message) || err) };
+    }
+  });
+  onPage('page:allow-http', async (tab, url, always) => {
+    const host = hostOfUrl(url);
+    if (!host || !/^http:/i.test(String(url))) return false;
+    httpAllowed.add(host);
+    if (always) config.set({ httpAllowSites: [...new Set([...(config.get().httpAllowSites || []), host])].slice(-300) });
+    if (alive(tab)) tab.wc.loadURL(String(url)).catch(() => {});
+    return true;
+  });
+  onPage('page:allow-danger', async (tab, url) => {
+    const host = hostOfUrl(url);
+    if (!host || !/^https?:/i.test(String(url))) return false;
+    dangerAllowed.add(host);
+    if (alive(tab)) tab.wc.loadURL(String(url)).catch(() => {});
+    return true;
+  });
   onPage('page:vpn-add', async (tab, text, fileName) => {
     try {
       const p = vpn.addProfile(String(text || ''), String(fileName || ''));
@@ -2180,12 +2310,16 @@ function selftestApi() {
     startTranslate,
     popups,
     vpn,
+    shield,
+    bookmarks,
+    adblock,
     config,
     saveAll: () => {
       saveWindowState();
       saveSessionNow();
       config.saveNow();
       history.saveNow();
+      bookmarks.saveNow();
       tabcare.saveNow();
       network.stopTor();
     }
@@ -2196,6 +2330,8 @@ function selftestApi() {
 async function start() {
   config.load();
   history.load();
+  bookmarks.load();
+  defaultBrowser.refresh().catch(() => {});
   tabcare.load();
   closedTabs.push(...(config.get().closedTabs || []).filter((c) => c && typeof c.url === 'string').slice(-25));
   Menu.setApplicationMenu(buildAppMenu());
@@ -2205,6 +2341,8 @@ async function start() {
   setupSession(ses, 'normal');
   registerIpc();
   network.setProxyOverride(() => vpn.rules());
+  adblock.setPreHook(requestGuard);
+  shield.init().catch(() => {});
   watchVideoRequests(ses);
   const netReady = network.init({
     setupSession,
@@ -2219,7 +2357,7 @@ async function start() {
     const t = tabByWcId(wcId);
     if (t) t.blocked += 1;
     scheduleState();
-  }).then(scheduleState);
+  }, { cookieBanner: config.get().cookieBanner !== false }).then(scheduleState);
   // Widevine (Netflix & Co.) wird beim ersten Start im Hintergrund nachgeladen.
   const widevineReady = initWidevine();
   // Erweiterungen laden, bevor die ersten Tabs öffnen.
@@ -2275,6 +2413,12 @@ if (!app.requestSingleInstanceLock()) {
     for (const u of urlsFromArgs(argv)) createTab(u);
   });
 
+  app.on('open-file', (e, file) => {
+    e.preventDefault();
+    const url = require('url').pathToFileURL(file).toString();
+    if (win && started) createTab(url);
+    else pendingUrls.push(url);
+  });
   app.on('open-url', (e, url) => {
     e.preventDefault();
     if (win && started) createTab(url);
@@ -2304,6 +2448,7 @@ if (!app.requestSingleInstanceLock()) {
     saveSessionNow();
     config.saveNow();
     history.saveNow();
+    bookmarks.saveNow();
     tabcare.saveNow();
     network.stopTor();
   });

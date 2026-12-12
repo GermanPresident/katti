@@ -3,7 +3,7 @@
 // bekommen Zugriff auf die Katti-Funktionen – normale Webseiten sehen davon nichts.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
-const KATTI_PAGES = ['neuer-tab', 'einstellungen', 'fehler', 'verlauf', 'korb', 'erweiterungen', 'tor'];
+const KATTI_PAGES = ['neuer-tab', 'einstellungen', 'fehler', 'verlauf', 'korb', 'erweiterungen', 'tor', 'lesezeichen'];
 
 if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
   contextBridge.exposeInMainWorld('katti', {
@@ -36,6 +36,15 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
     translateLanguages: () => ipcRenderer.invoke('page:translate-languages'),
     translateClear: () => ipcRenderer.invoke('page:translate-clear'),
     vpnStatus: () => ipcRenderer.invoke('page:vpn-status'),
+    defaultBrowser: (action) => ipcRenderer.invoke('page:default-browser', String(action || '')),
+    bookmarks: {
+      list: () => ipcRenderer.invoke('page:bm-list'),
+      remove: (id) => ipcRenderer.invoke('page:bm-remove', Number(id)),
+      sources: () => ipcRenderer.invoke('page:bm-sources'),
+      import: (id, withHistory) => ipcRenderer.invoke('page:bm-import', String(id), !!withHistory)
+    },
+    allowHttp: (url, always) => ipcRenderer.invoke('page:allow-http', String(url || ''), !!always),
+    allowDanger: (url) => ipcRenderer.invoke('page:allow-danger', String(url || '')),
     vpnAdd: (text, fileName) => ipcRenderer.invoke('page:vpn-add', String(text || ''), String(fileName || '')),
     vpnRemove: (id) => ipcRenderer.invoke('page:vpn-remove', String(id)),
     vpnSelect: (id) => ipcRenderer.invoke('page:vpn-select', String(id)),

@@ -74,7 +74,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Katti",
-      "artifactName": "Katti-Setup-${version}.${ext}"
+      "artifactName": "Katti-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
     },
     "mac": {
       "target": [
@@ -100,7 +101,26 @@
       "gatekeeperAssess": false,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Webseiten wie Claude können nach dem Mikrofon fragen, z. B. für Spracheingabe.",
-        "NSCameraUsageDescription": "Webseiten können nach der Kamera fragen, z. B. für Videoanrufe."
+        "NSCameraUsageDescription": "Webseiten können nach der Kamera fragen, z. B. für Videoanrufe.",
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLName": "Webseite",
+            "CFBundleURLSchemes": [
+              "http",
+              "https"
+            ]
+          }
+        ],
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "HTML-Dokument",
+            "CFBundleTypeRole": "Viewer",
+            "LSItemContentTypes": [
+              "public.html",
+              "public.xhtml"
+            ]
+          }
+        ]
       },
       "extraResources": [
         {

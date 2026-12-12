@@ -1,6 +1,7 @@
 'use strict';
 // Automatische Updates: Katti schaut alle paar Stunden bei GitHub nach einer neuen Version.
-// Windows: lädt im Hintergrund und installiert beim Beenden (oder sofort per Klick).
+// Windows: lädt im Hintergrund, installiert aber erst, wenn du auf „Update installieren“ klickst –
+// dann sichtbar mit Installer-Fenster (nicht mehr still beim Beenden).
 // Mac: Ohne Apple-Entwicklerzertifikat geht das nicht automatisch – Katti zeigt dann
 // einen Hinweis mit Download-Link.
 const fs = require('fs');
@@ -44,7 +45,9 @@ function init(onChange) {
     return;
   }
   updater.autoDownload = !isMac;
-  updater.autoInstallOnAppQuit = !isMac;
+  // Nie still beim Beenden installieren: Ein Virenscanner kann den Installer sonst unbemerkt
+  // mittendrin stoppen, und Katti wäre weg. Installiert wird nur auf Klick und sichtbar.
+  updater.autoInstallOnAppQuit = false;
   updater.logger = null;
   updater.on('checking-for-update', () => set({ state: 'sucht', error: null }));
   updater.on('update-not-available', () => set({ state: 'aktuell', percent: 0 }));
@@ -70,7 +73,7 @@ function apply() {
 }
 
 function installNow() {
-  if (updater) updater.quitAndInstall(true, true);
+  if (updater) updater.quitAndInstall(false, true);
 }
 
 function status() {

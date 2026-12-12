@@ -174,4 +174,23 @@ function count() {
   return entries.length;
 }
 
-module.exports = { load, add, setTitle, query, remove, clear, complete, saveNow, count, recordable };
+// Einträge aus einem anderen Browser übernehmen (mit ihrer echten Zeit).
+function importEntries(list) {
+  const seen = new Set(entries.map((e) => e.url + '|' + Math.round(e.t / 60000)));
+  let n = 0;
+  for (const r of list || []) {
+    if (!r || !recordable(r.url) || !Number.isFinite(r.t)) continue;
+    const key = r.url + '|' + Math.round(r.t / 60000);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ id: nextId++, url: r.url, title: String(r.title || r.url).slice(0, 300), t: r.t });
+    n += 1;
+  }
+  entries.sort((a, b) => a.t - b.t);
+  prune();
+  rebuildCounts();
+  scheduleSave();
+  return n;
+}
+
+module.exports = { load, add, setTitle, query, remove, clear, complete, saveNow, count, recordable, importEntries };

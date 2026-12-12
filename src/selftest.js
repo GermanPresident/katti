@@ -669,6 +669,91 @@ async function vpnTest(k) {
   ok(t.wc.getWebRTCIPHandlingPolicy() === 'default', 'VPN aus: WebRTC wieder normal', t.wc.getWebRTCIPHandlingPolicy());
 }
 
+// Sicherheit & Komfort: Nur-HTTPS, Gefahrenseiten, Lesezeichen mit Import, Bild im Bild.
+async function schutzTest(k) {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const ui = k.win().webContents;
+  const tab = k.createTab('http://example.com/', { activate: true });
+  await settle(tab.wc);
+  await sleep(500);
+  ok(/^https:\/\/example\.com/.test(tab.wc.getURL()), 'Nur-HTTPS: http-Adresse wird auf https umgestellt', tab.wc.getURL());
+
+  k.loadInTab(tab, 'http://neverssl.com/');
+  await waitFor(() => /katti:\/\/fehler|neverssl/.test(tab.wc.getURL()) && !tab.wc.isLoading(), 45000, 500);
+  await sleep(800);
+  const u1 = tab.wc.getURL();
+  ok(/code=kein-https/.test(u1), 'Nur-HTTPS: Seite ohne https → Katti fragt nach', u1.slice(0, 140));
+  const clicked = await js(tab.wc, "(() => { const b = [...document.querySelectorAll('button')].find((x) => /Trotzdem unsicher/.test(x.textContent)); if (b) b.click(); return !!b; })()").catch(() => false);
+  await waitFor(() => /^http:\/\/neverssl\.com/.test(tab.wc.getURL()) && !tab.wc.isLoading(), 30000, 500);
+  ok(clicked && /^http:\/\/neverssl\.com/.test(tab.wc.getURL()), 'Nur-HTTPS: „Trotzdem unsicher öffnen“ klappt', tab.wc.getURL());
+
+  await waitFor(() => k.shield.status().ready, 60000, 500);
+  const ds = k.shield.status();
+  ok(ds.ready && ds.count > 1000, 'Schutz: Liste gefährlicher Seiten geladen', `${ds.count} Einträge ${ds.error || ''}`);
+  const bad = k.shield.sample('betrug') || k.shield.sample();
+  if (bad) {
+    k.loadInTab(tab, `https://${bad}/`);
+    await waitFor(() => /katti:\/\/fehler/.test(tab.wc.getURL()), 15000, 300);
+    await sleep(600);
+    ok(/code=gefahr/.test(tab.wc.getURL()), 'Schutz: gefährliche Seite wird gestoppt und gewarnt', `${bad} → ${tab.wc.getURL().slice(0, 100)}`);
+    await shotAll('21-gefahr', k);
+  } else {
+    ok(false, 'Schutz: Beispiel aus der Gefahrenliste', 'keins');
+  }
+
+  // Lesezeichen: Stern in der Adressleiste
+  k.loadInTab(tab, 'https://example.com/');
+  await settle(tab.wc);
+  await sleep(500);
+  await js(ui, "document.querySelector('#star').click(), true");
+  await sleep(500);
+  ok(!!k.bookmarks.findByUrl(tab.wc.getURL()), 'Lesezeichen: Stern merkt die Seite', tab.wc.getURL());
+
+  // Umzug: falsches Chrome-Profil mit Lesezeichen und Verlauf anlegen
+  const prof = path.join(os.homedir(), '.config', 'google-chrome', 'Default');
+  fs.mkdirSync(prof, { recursive: true });
+  fs.writeFileSync(path.join(prof, 'Bookmarks'), JSON.stringify({ roots: {
+    bookmark_bar: { children: [{ type: 'url', name: 'Wikipedia', url: 'https://de.wikipedia.org/' }, { type: 'folder', name: 'Arbeit', children: [{ type: 'url', name: 'Gießen', url: 'https://www.giessen.de/' }] }] },
+    other: { children: [{ type: 'url', name: 'Heise', url: 'https://www.heise.de/' }] }
+  } }));
+  let sqliteOk = false;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(prof, 'History'));
+    db.exec('CREATE TABLE IF NOT EXISTS urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, last_visit_time INTEGER, hidden INTEGER DEFAULT 0)');
+    const t = (Date.now() + 11644473600000) * 1000;
+    db.prepare('INSERT INTO urls (url, title, visit_count, last_visit_time, hidden) VALUES (?, ?, 1, ?, 0)').run('https://www.uni-giessen.de/', 'JLU Gießen', t);
+    db.close();
+    sqliteOk = true;
+  } catch (e) { console.log('SELBSTTEST Info: node:sqlite nicht verfügbar', e.message); }
+  const bm = k.openKattiPage('katti://lesezeichen/');
+  await settle(bm.wc);
+  await sleep(1200);
+  const btn = await js(bm.wc, "(() => { const b = [...document.querySelectorAll('#sources button')].find((x) => /Chrome/.test(x.textContent)); if (b) b.click(); return b ? b.textContent : ''; })()");
+  await waitFor(async () => /✓|Das hat nicht|Keine/.test(await js(bm.wc, "document.querySelector('#importmsg').textContent")), 15000, 300);
+  const msg = await js(bm.wc, "document.querySelector('#importmsg').textContent");
+  ok(/✓ 3 Lesezeichen/.test(msg), 'Umzug: Lesezeichen aus Chrome übernommen', `${btn} → ${msg}`);
+  if (sqliteOk) ok(/1 Einträge im Verlauf/.test(msg), 'Umzug: Verlauf aus Chrome übernommen', msg);
+  const all = k.bookmarks.list();
+  ok(all.some((i) => i.type === 'ordner' && i.title === 'Arbeit') && all.some((i) => i.url === 'https://www.giessen.de/'), 'Umzug: Ordner bleiben erhalten');
+  await shotAll('22-lesezeichen', k);
+
+  // Bild im Bild
+  const pipHtml = 'data:text/html,' + encodeURIComponent('<video id=v muted autoplay playsinline width=320 height=180></video><script>const c=document.createElement("canvas");c.width=64;c.height=64;const g=c.getContext("2d");setInterval(()=>{g.fillStyle="hsl("+(Date.now()/10%360)+",80%,50%)";g.fillRect(0,0,64,64)},40);v.srcObject=c.captureStream(25);v.play();</script>');
+  const pip = k.createTab(pipHtml, { activate: true });
+  await settle(pip.wc);
+  await sleep(1500);
+  k.runAction('pip');
+  await sleep(1500);
+  const inPip = await js(pip.wc, '!!document.pictureInPictureElement');
+  ok(inPip, 'Bild im Bild: Video schwebt im eigenen Fenster');
+  k.closeTab(pip.id);
+  await waitFor(() => k.adblock.status().ready, 60000, 500);
+  ok(k.adblock.status().mode === 'ghostery', 'Werbeblocker mit Cookie-Banner-Listen geladen', JSON.stringify(k.adblock.status()));
+}
+
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
@@ -679,6 +764,7 @@ async function run(k) {
     else if (process.argv.includes('--neues')) await neueFunktionen(k);
     else if (process.argv.includes('--popups')) await popupTest(k);
     else if (process.argv.includes('--vpn')) await vpnTest(k);
+    else if (process.argv.includes('--schutz')) await schutzTest(k);
     else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);
   } catch (err) {

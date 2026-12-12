@@ -29,6 +29,9 @@ const state = {
 };
 
 let onBlocked = () => {};
+let withCookieLists = true;
+// Eigene Zwischenspeicher-Datei je Listen-Auswahl (sonst würde die alte Auswahl weiterbenutzt).
+const cacheFile = () => path.join(app.getPath('userData'), withCookieLists ? 'werbeblocker-voll.bin' : 'werbeblocker-cache.bin');
 let blocker = null;
 const attached = new Set();
 
@@ -45,10 +48,24 @@ function neverBlock(url) {
   return false;
 }
 
+// Vorab-Prüfung aus main.js (Gefahrenseiten, Nur-HTTPS). Läuft immer – auch ohne Werbeblocker.
+let preHook = () => null;
+function setPreHook(fn) { preHook = typeof fn === 'function' ? fn : () => null; }
+function pre(details) {
+  try { return preHook(details); } catch { return null; }
+}
+
 // Ghostery-Anfrageprüfung mit Ausnahmen für die Videodaten.
 function guardedBeforeRequest(details, callback) {
+  const p = pre(details);
+  if (p) return callback(p);
   if (neverBlock(details.url)) return callback({});
   return blocker.onBeforeRequest(details, callback);
+}
+
+// Ohne Werbeblocker: nur die Vorab-Prüfung.
+function preOnly(details, callback) {
+  callback(pre(details) || {});
 }
 
 function hostBlocked(hostname) {
@@ -59,6 +76,8 @@ function hostBlocked(hostname) {
 function enableBasic(ses) {
   attached.add(ses);
   ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    const p = pre(details);
+    if (p) return callback(p);
     if (details.resourceType === 'mainFrame') return callback({});
     let blocked = false;
     try { blocked = hostBlocked(new URL(details.url).hostname); } catch { /* ungültige Adresse */ }
@@ -83,18 +102,29 @@ async function loadGhostery(ses) {
   const ElectronBlocker = mod.ElectronBlocker || (mod.default && mod.default.ElectronBlocker);
   if (!ElectronBlocker) throw new Error('ElectronBlocker nicht gefunden');
 
-  const cachePath = path.join(app.getPath('userData'), 'werbeblocker-cache.bin');
+  const cachePath = cacheFile();
   try {
     const st = fs.statSync(cachePath);
     if (Date.now() - st.mtimeMs > CACHE_MAX_AGE) fs.unlinkSync(cachePath);
   } catch { /* noch kein Cache */ }
 
   const fetchFn = (url, opts) => net.fetch(url, opts);
-  blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchFn, {
-    path: cachePath,
-    read: fs.promises.readFile,
-    write: fs.promises.writeFile
-  });
+  const caching = { path: cachePath, read: fs.promises.readFile, write: fs.promises.writeFile };
+  if (withCookieLists && typeof ElectronBlocker.fromLists === 'function') {
+    // Werbung + Tracking wie bisher, dazu die Listen gegen Cookie-Banner (EasyList Cookie, uBlock).
+    const P = 'https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets';
+    const lists = [
+      'easylist/easylist.txt', 'peter-lowe/serverlist.txt', 'ublock-origin/badware.txt',
+      'ublock-origin/filters-2020.txt', 'ublock-origin/filters-2021.txt', 'ublock-origin/filters-2022.txt',
+      'ublock-origin/filters-2023.txt', 'ublock-origin/filters-2024.txt', 'ublock-origin/filters.txt',
+      'ublock-origin/quick-fixes.txt', 'ublock-origin/resource-abuse.txt', 'ublock-origin/unbreak.txt',
+      'easylist/easyprivacy.txt', 'ublock-origin/privacy.txt',
+      'easylist/easylist-cookie.txt', 'ublock-origin/annoyances-cookies.txt'
+    ].map((l) => `${P}/${l}`);
+    blocker = await ElectronBlocker.fromLists(fetchFn, lists, { enableCompression: true, loadCosmeticFilters: true, loadNetworkFilters: true }, caching);
+  } else {
+    blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchFn, caching);
+  }
   blocker.enableBlockingInSession(ses);
   if (typeof blocker.onBeforeRequest === 'function') {
     ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, guardedBeforeRequest);
@@ -106,12 +136,14 @@ async function loadGhostery(ses) {
   state.mode = 'ghostery';
 }
 
-async function init(ses, enabled, blockedCallback) {
+async function init(ses, enabled, blockedCallback, options = {}) {
   onBlocked = blockedCallback || onBlocked;
+  withCookieLists = options.cookieBanner !== false;
   state.enabled = !!enabled;
   if (!state.enabled) {
     state.mode = 'aus';
     state.ready = true;
+    ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, preOnly);
     return state;
   }
   try {
@@ -119,7 +151,7 @@ async function init(ses, enabled, blockedCallback) {
       await loadGhostery(ses);
     } catch (first) {
       // Vielleicht ist nur der Zwischenspeicher kaputt: löschen und noch einmal versuchen.
-      try { fs.unlinkSync(path.join(app.getPath('userData'), 'werbeblocker-cache.bin')); } catch { /* egal */ }
+      try { fs.unlinkSync(cacheFile()); } catch { /* egal */ }
       if (String(first && first.message).includes('nicht gefunden')) throw first;
       await loadGhostery(ses);
     }
@@ -136,7 +168,11 @@ async function init(ses, enabled, blockedCallback) {
 
 // Weitere Sitzungen (private Tabs, Tor-Tabs) mitschützen.
 function attach(ses) {
-  if (!state.enabled || !ses || attached.has(ses)) return;
+  if (!ses || attached.has(ses)) return;
+  if (!state.enabled) {
+    if (state.ready) { ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, preOnly); attached.add(ses); } else pendingSessions.add(ses);
+    return;
+  }
   try {
     if (state.mode === 'ghostery' && blocker) {
       if (typeof blocker.onBeforeRequest === 'function') {
@@ -159,4 +195,4 @@ function status() {
   return { enabled: state.enabled, ready: state.ready, mode: state.mode, total: state.total };
 }
 
-module.exports = { init, status, hostBlocked, count, attach, neverBlock };
+module.exports = { init, status, hostBlocked, count, attach, neverBlock, setPreHook };

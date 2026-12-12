@@ -480,7 +480,7 @@
     const star = $('#star');
     star.hidden = !(a && /^https?:/i.test(a.url));
     star.classList.toggle('active', !!(a && a.starred));
-    star.title = a && a.starred ? 'Aus Schnellzugriffen entfernen' : 'Zu Schnellzugriffen (Strg+D)';
+    star.title = a && a.starred ? 'Lesezeichen entfernen' : 'Als Lesezeichen merken (Strg+D)';
 
     const zoomBtn = $('#zoom');
     zoomBtn.hidden = !(a && a.zoom !== 100);
@@ -584,13 +584,13 @@
     let cls = 'pill update';
     let title = '';
     if (st === 'bereit') {
-      text = 'Update bereit – neu starten';
+      text = 'Update bereit – installieren';
       cls += ' ready';
-      title = `Katti ${u.version || ''} ist heruntergeladen. Klick startet Katti neu, deine Tabs bleiben offen.`;
+      title = `Katti ${u.version || ''} ist heruntergeladen. Ein Klick schließt Katti, zeigt kurz den Installer und startet Katti wieder. Deine Tabs bleiben offen.`;
     } else if (st === 'laedt') {
       text = `Update lädt … ${u.percent || 0} %`;
       cls += ' busy';
-      title = 'Läuft im Hintergrund – wird sonst beim Beenden installiert.';
+      title = 'Lädt im Hintergrund. Installiert wird erst, wenn du auf „installieren“ klickst.';
     } else if (st === 'verfuegbar') {
       text = `Katti ${u.version || ''} herunterladen`;
       title = 'Neue Version mit Sicherheits-Updates';

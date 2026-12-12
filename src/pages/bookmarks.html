@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: https: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Lesezeichen</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="list.css">
+  <style>
+    .crumbs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 4px 10px; color: var(--muted); font-size: 13.5px; }
+    .crumbs a { color: var(--accent-2); cursor: pointer; }
+    .row .fold { width: 18px; text-align: center; flex: none; }
+    .importbox .actions { margin-top: 10px; }
+    .importbox label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); margin-left: 6px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <div class="grow">
+        <h1>Lesezeichen</h1>
+        <p class="sub">Mit dem Stern ☆ in der Adressleiste (Strg+D) merkst du dir Seiten. Hier findest du sie wieder.</p>
+      </div>
+    </header>
+
+    <section class="card importbox" id="importbox">
+      <h2>Von deinem alten Browser umziehen</h2>
+      <p class="note" id="importnote">Katti holt Lesezeichen (und auf Wunsch den Verlauf) aus anderen Browsern auf diesem Rechner. Dort wird nichts verändert.</p>
+      <div class="actions" id="sources"></div>
+      <label><input type="checkbox" id="withhistory" checked> Verlauf auch übernehmen</label>
+      <p class="note" id="importmsg" hidden></p>
+    </section>
+
+    <input id="q" class="field search" type="search" placeholder="Lesezeichen durchsuchen …" autocomplete="off">
+    <div class="crumbs" id="crumbs"></div>
+    <section class="card">
+      <ul class="list" id="list"></ul>
+      <p class="empty" id="empty" hidden>Noch keine Lesezeichen hier.</p>
+    </section>
+  </main>
+  <script src="bookmarks.js"></script>
+</body>
+</html>

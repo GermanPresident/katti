@@ -11,7 +11,17 @@
   let text = 'Die Seite konnte nicht geladen werden.';
 
   const vpnState = params.get('vpn');
-  if (vpnState === 'verbindet') {
+  const httpUrl = params.get('http') || '';
+  const art = params.get('art') || '';
+  if (code === 'gefahr') {
+    title = '⚠️ Achtung: gefährliche Seite';
+    text = art === 'betrug'
+      ? 'Diese Seite ist als Betrugs- oder Phishing-Seite bekannt. Sie will Passwörter, Bank- oder Kartendaten abgreifen. Katti hat sie zu deinem Schutz nicht geöffnet.'
+      : 'Diese Seite ist dafür bekannt, Schadsoftware zu verbreiten. Katti hat sie zu deinem Schutz nicht geöffnet.';
+  } else if (code === 'kein-https') {
+    title = 'Keine sichere Verbindung';
+    text = 'Katti öffnet Seiten nur verschlüsselt (https). Diese Seite bietet das nicht an. Öffnest du sie trotzdem, können andere im Netzwerk mitlesen, was du dort siehst und eingibst.';
+  } else if (vpnState === 'verbindet') {
     title = 'Das VPN verbindet noch';
     text = 'Solange der VPN-Tunnel nicht steht, lässt Katti nichts ins Internet (Not-Aus). Die Seite lädt gleich von selbst.';
   } else if (vpnState === 'fehler') {
@@ -46,8 +56,26 @@
   if (url) { $('#url').hidden = false; $('#url').textContent = url; }
   $('#code').textContent = [desc, code && code !== 'crash' ? `(${code})` : ''].filter(Boolean).join(' ');
 
-  const canRetry = /^(https?|file):\/\//i.test(url);
+  const canRetry = /^(https?|file):\/\//i.test(url) && code !== 'gefahr' && code !== 'kein-https';
   $('#retry').hidden = !canRetry || (n <= -200 && n > -300);
+  const extra = (label, fn, cls) => {
+    const b = document.createElement('button');
+    b.className = 'btn ' + (cls || '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    $('.row').appendChild(b);
+    return b;
+  };
+  if (code === 'kein-https' && /^http:/i.test(httpUrl) && window.katti && window.katti.allowHttp) {
+    extra('Trotzdem unsicher öffnen', () => window.katti.allowHttp(httpUrl, false));
+    extra('Bei dieser Seite immer erlauben', () => window.katti.allowHttp(httpUrl, true));
+  }
+  if (code === 'gefahr' && window.katti && window.katti.allowDanger) {
+    $('#home').className = 'btn primary';
+    $('#home').textContent = 'Zurück in Sicherheit';
+    const risk = extra('Ich kenne das Risiko – trotzdem öffnen', () => window.katti.allowDanger(url), 'small');
+    risk.style.opacity = '0.6';
+  }
   $('#retry').addEventListener('click', () => { if (canRetry) location.href = url; });
   $('#home').addEventListener('click', () => { location.href = 'katti://neuer-tab/'; });
 })();

@@ -170,3 +170,14 @@ jobs:
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-7.log || exit 1
           grep -q "SELBSTTEST BEENDET" selbsttest-7.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Selbsttest – Sicherheit, Lesezeichen, Bild im Bild
+        if: always()
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --schutz 2>&1 | tee selbsttest-8.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-8.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-8.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
