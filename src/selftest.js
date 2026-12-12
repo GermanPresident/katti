@@ -688,15 +688,21 @@ async function schutzTest(k) {
   await sleep(500);
   ok(/^https:\/\/example\.com/.test(tab.wc.getURL()), 'Nur-HTTPS: http-Adresse wird auf https umgestellt', tab.wc.getURL());
 
-  k.loadInTab(tab, 'http://neverssl.com/');
-  await waitFor(() => /katti:\/\/fehler|neverssl/.test(tab.wc.getURL()) && !tab.wc.isLoading(), 45000, 500);
+  // Seite, die nur http kann: https dorthin scheitert (der Testserver spricht kein TLS).
+  const http = require('http');
+  const plainServer = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<title>Nur http</title><h1>NUR-HTTP-OK</h1>'); });
+  await new Promise((r) => plainServer.listen(18085, '127.0.0.1', r));
+  k.loadInTab(tab, 'http://nur-http.katti-selbsttest.de/');
+  await waitFor(() => /katti:\/\/fehler/.test(tab.wc.getURL()) && !tab.wc.isLoading(), 30000, 300);
   await sleep(800);
   const u1 = tab.wc.getURL();
-  ok(/code=kein-https/.test(u1), 'Nur-HTTPS: Seite ohne https → Katti fragt nach', u1.slice(0, 140));
+  ok(/code=kein-https/.test(u1), 'Nur-HTTPS: Seite ohne https → Katti fragt nach', u1.slice(0, 160));
+  await shotAll('20-kein-https', k);
   const clicked = await js(tab.wc, "(() => { const b = [...document.querySelectorAll('button')].find((x) => /Trotzdem unsicher/.test(x.textContent)); if (b) b.click(); return !!b; })()").catch(() => false);
-  const plain = /^http:\/\/([a-z0-9-]+\.)*neverssl\.com\//;
-  await waitFor(() => plain.test(tab.wc.getURL()) && !tab.wc.isLoading(), 30000, 500);
-  ok(clicked && plain.test(tab.wc.getURL()), 'Nur-HTTPS: „Trotzdem unsicher öffnen“ klappt', tab.wc.getURL());
+  await waitFor(() => /^http:\/\/nur-http\.katti-selbsttest\.de\//.test(tab.wc.getURL()) && !tab.wc.isLoading(), 20000, 300);
+  const txt = await js(tab.wc, 'document.body ? document.body.innerText : ""').catch(() => '');
+  ok(clicked && /NUR-HTTP-OK/.test(txt), 'Nur-HTTPS: „Trotzdem unsicher öffnen“ klappt', tab.wc.getURL());
+  plainServer.close();
 
   await waitFor(() => k.shield.status().ready, 60000, 500);
   const ds = k.shield.status();

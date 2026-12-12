@@ -31,6 +31,10 @@ if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--yt-a
   app.commandLine.appendSwitch('host-resolver-rules', 'MAP www.youtube.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
+// Nur für den Selbsttest: eine Seite, die nur unverschlüsselt kann (läuft auf dem eigenen Rechner).
+if (process.argv.includes('--katti-selbsttest') && process.argv.includes('--schutz')) {
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP nur-http.katti-selbsttest.de 127.0.0.1:18085');
+}
 
 const isMac = process.platform === 'darwin';
 const NEWTAB = 'katti://neuer-tab/';
