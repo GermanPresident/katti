@@ -1,4 +1,6 @@
-# Baut Katti für Windows und Mac und veröffentlicht es als GitHub-Release.
+# Baut Katti für Windows und veröffentlicht es als GitHub-Release.
+# Der Mac pausiert, bis Katti fertig ist. Wieder einschalten: unten bei "os" macos-15-intel ergänzen
+# und die Mac-Zeile in die Release-Notizen (notes.md) zurücknehmen.
 # Die installierte App holt sich neue Releases automatisch (electron-updater).
 name: Katti bauen
 
@@ -30,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15-intel]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
@@ -103,7 +105,6 @@ jobs:
           **Katti $VERSION**
 
           - **Windows:** \`Katti-Setup-$VERSION.exe\` herunterladen und doppelklicken. Danach liegt Katti auf dem Desktop und aktualisiert sich selbst.
-          - **Mac:** \`Katti-$VERSION-arm64.dmg\` (Apple-Chip M1/M2/M3/M4) oder \`Katti-$VERSION-x64.dmg\` (ältere Intel-Macs).
           NOTES
           # "kattiVorab": true in package.json → Vorab-Version: alte Katti-Versionen holen sie nicht von selbst.
           PRE=$(node -p "require('./package.json').kattiVorab ? 'true' : 'false'")

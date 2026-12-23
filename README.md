@@ -52,7 +52,7 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 
 ## Weg A (empfohlen): Fertige App über GitHub
 
-GitHub baut Katti kostenlos in der Cloud für Windows und Mac. Du lädst nur noch den Installer herunter: Doppelklick, und Katti liegt auf dem Desktop. Jede Woche schaut GitHub nach neuen Sicherheits-Updates für Chromium, baut Katti neu, und deine installierte App aktualisiert sich selbst.
+GitHub baut Katti kostenlos in der Cloud für Windows. Die Mac-Fassung pausiert gerade. Du lädst nur noch den Installer herunter: Doppelklick, und Katti liegt auf dem Desktop. Jede Woche schaut GitHub nach neuen Sicherheits-Updates für Chromium, baut Katti neu, und deine installierte App aktualisiert sich selbst.
 
 **Einmalig einrichten (ca. 10 Minuten):**
 
@@ -61,7 +61,7 @@ GitHub baut Katti kostenlos in der Cloud für Windows und Mac. Du lädst nur noc
 3. Den Inhalt dieses Ordners hochladen (alles, auch den Ordner `.github`). Oder: GitHub in Claude verbinden, dann lädt Claude das für dich hoch.
 4. Optional für Netflix: siehe unten, „Netflix“.
 5. Auf GitHub unter **Actions → Katti bauen → Run workflow** den ersten Bau starten (dauert ca. 15 Minuten).
-6. Unter **Releases** liegt dann `Katti-Setup-….exe` (Windows) bzw. `Katti-…-arm64.dmg` (Mac mit Apple-Chip) / `Katti-…-x64.dmg` (Intel-Mac).
+6. Unter **Releases** liegt dann `Katti-Setup-….exe`.
 
 **Windows:** Beim ersten Öffnen kann Windows warnen („Der Computer wurde durch Windows geschützt“), weil Katti kein gekauftes Zertifikat hat. Klick auf **Weitere Informationen → Trotzdem ausführen**.
 **Mac:** Beim ersten Öffnen Rechtsklick auf Katti → **Öffnen**.
