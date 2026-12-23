@@ -4,7 +4,9 @@
 // und stellt den Tunnel als SOCKS5-Proxy auf 127.0.0.1 bereit. Katti schickt dann
 // alles durch diesen Proxy. Fällt der Tunnel aus, geht nichts mehr raus (Not-Aus) –
 // es gibt keinen stillen Rückfall auf die normale Verbindung.
-// Die WireGuard-Datei kommt vom VPN-Anbieter, z. B. kostenlos von Proton VPN.
+// Zwei Wege, ein Land zu wählen:
+//   • WireGuard-Datei vom VPN-Anbieter, z. B. kostenlos von Proton VPN – schnell.
+//   • Ohne Konto über das Tor-Netz (torland.js) – geht sofort, ist aber langsamer.
 const { app, session } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -13,13 +15,16 @@ const path = require('path');
 const net = require('net');
 const http = require('http');
 const config = require('./config');
+const laender = require('./laender');
+const torland = require('./torland');
 
 const KEY = /^[A-Za-z0-9+/]{42,43}=$/;
 const BLACKHOLE = { proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' };
 
-let hooks = { encrypt: (s) => s, decrypt: (s) => s, onChange: () => {}, applyProxy: async () => {}, ipInfo: async () => ({}) };
+let hooks = { encrypt: (s) => s, decrypt: (s) => s, onChange: () => {}, applyProxy: async () => {}, ipInfo: async () => ({}), torIp: async () => '', geoFile: () => '' };
 let proc = null;
-let state = { phase: 'aus', port: null, infoPort: null, error: '', ip: '', land: '', code: '', since: 0, profile: '' };
+let state = { phase: 'aus', port: null, infoPort: null, error: '', ip: '', land: '', code: '', since: 0, profile: '', progress: 0, kind: '', cc: '' };
+let run = 0; // zählt jeden Verbindungsversuch: ein neuer macht alle älteren ungültig
 let restarts = 0;
 let stopping = false;
 let healthTimer = null;
@@ -32,7 +37,22 @@ function setState(patch) {
 
 function cfg() {
   const v = config.get().vpn || {};
-  return { enabled: !!v.enabled, active: v.active || '', profiles: Array.isArray(v.profiles) ? v.profiles : [] };
+  return {
+    enabled: !!v.enabled,
+    active: v.active || '', // Kennung einer WireGuard-Verbindung oder „tor:NL“
+    profiles: Array.isArray(v.profiles) ? v.profiles : [],
+    recent: Array.isArray(v.recent) ? v.recent : [],
+    torOk: !!v.torOk, // Hinweis zum Tor-Weg gelesen
+    torLaender: Array.isArray(v.torLaender) ? v.torLaender : []
+  };
+}
+
+// „tor:NL“ → „NL“, sonst leer
+const torCountry = (id) => { const m = /^tor:([A-Z]{2})$/.exec(id || ''); return m ? laender.clean(m[1]) : ''; };
+
+function usable(id) {
+  const c = cfg();
+  return torCountry(id) ? torland.available() : c.profiles.some((p) => p.id === id);
 }
 
 function save(patch) {
@@ -87,11 +107,15 @@ function guessName(endpoint, fileName) {
 function addProfile(text, fileName) {
   const parsed = parse(text);
   const list = cfg().profiles;
-  if (list.length >= 20) throw new Error('Es sind schon 20 VPN-Verbindungen gespeichert. Lösch zuerst eine.');
+  if (list.length >= 60) throw new Error('Es sind schon 60 VPN-Verbindungen gespeichert. Lösch zuerst eine.');
+  const host = parsed.endpoint.replace(/:\d+$/, '');
+  const twin = list.find((p) => { const old = hooks.decrypt(p.enc); return old && old === parsed.text; });
+  if (twin) return twin; // dieselbe Datei noch mal: nicht doppelt anlegen
   const profile = {
     id: crypto.randomBytes(6).toString('hex'),
     name: guessName(parsed.endpoint, fileName),
-    endpoint: parsed.endpoint.replace(/:\d+$/, ''),
+    endpoint: host,
+    cc: laender.detect({ text, fileName, host, geoFile: hooks.geoFile() }),
     enc: hooks.encrypt(parsed.text),
     added: Date.now()
   };
@@ -103,14 +127,35 @@ function removeProfile(id) {
   const c = cfg();
   const profiles = c.profiles.filter((p) => p.id !== id);
   const active = c.active === id ? (profiles[0] ? profiles[0].id : '') : c.active;
-  save({ profiles, active, enabled: c.enabled && !!active });
-  if (c.active === id) restart();
+  save({ profiles, active, recent: c.recent.filter((r) => r !== id), enabled: c.enabled && !!active });
+  if (c.active === id) {
+    if (cfg().enabled) restart(); else { stop(); hooks.applyProxy().catch(() => {}); }
+  }
 }
 
 function selectProfile(id) {
-  if (!cfg().profiles.some((p) => p.id === id)) return;
+  if (!usable(id)) return;
+  const same = cfg().active === id;
   save({ active: id });
-  if (cfg().enabled) restart();
+  if (cfg().enabled && !(same && state.phase === 'verbunden')) restart();
+}
+
+// Ein Klick auf ein Land: auswählen und gleich verbinden.
+async function connect(id) {
+  if (!usable(id)) throw new Error('Diese Verbindung gibt es nicht mehr.');
+  if (torCountry(id) && !cfg().torOk) throw new Error('hinweis');
+  const c = cfg();
+  if (c.enabled && c.active === id && state.phase === 'verbunden') return status();
+  save({ active: id, enabled: true });
+  restarts = 0;
+  await start();
+  return status();
+}
+
+function acceptTor() { save({ torOk: true }); }
+
+function remember(id) {
+  save({ recent: [id, ...cfg().recent.filter((r) => r !== id)].slice(0, 5) });
 }
 
 // ── Hilfsprogramm finden & starten ────────────────────────────
@@ -173,19 +218,24 @@ function rules() {
 async function start() {
   const c = cfg();
   if (!c.enabled) return state;
+  const mine = ++run;
+  const cc = torCountry(c.active);
+  if (cc) return startTor(cc, mine);
+  torland.release();
+  stop(true);
   const profile = c.profiles.find((p) => p.id === c.active) || c.profiles[0];
   if (!profile) { setState({ phase: 'fehler', error: 'Noch keine VPN-Verbindung eingerichtet.' }); await hooks.applyProxy(); return state; }
   const bin = binary();
   if (!bin) { setState({ phase: 'fehler', error: 'Der VPN-Baustein fehlt in dieser Katti-Version.' }); await hooks.applyProxy(); return state; }
   const text = hooks.decrypt(profile.enc);
   if (!text) { setState({ phase: 'fehler', error: 'Die gespeicherte VPN-Datei ist nicht lesbar. Bitte neu hinzufügen.' }); await hooks.applyProxy(); return state; }
-  stop(true);
   stopping = false;
-  setState({ phase: 'verbindet', error: '', ip: '', land: '', code: '', profile: profile.name, since: 0 });
+  setState({ phase: 'verbindet', error: '', ip: '', land: '', code: '', profile: profile.name, since: 0, progress: 0, kind: 'wg', cc: profile.cc || '' });
   await hooks.applyProxy(); // Not-Aus sofort aktiv
 
   const port = await freePort();
   const infoPort = await freePort();
+  if (mine !== run) return state; // inzwischen wurde ein anderes Land gewählt
   const dir = path.join(app.getPath('userData'), 'vpn');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `tunnel-${crypto.randomBytes(4).toString('hex')}.conf`);
@@ -195,7 +245,7 @@ async function start() {
   proc = child;
   state.port = port;
   state.infoPort = infoPort;
-  const remember = (d) => {
+  const note = (d) => {
     for (const line of String(d).split('\n')) {
       const t = line.trim();
       if (!t || /Health metric request|Routine: |UAPI: |Interface up requested|Resolving address for/.test(t)) continue;
@@ -203,8 +253,8 @@ async function start() {
       if (log.length > 60) log.shift();
     }
   };
-  child.stdout.on('data', remember);
-  child.stderr.on('data', remember);
+  child.stdout.on('data', note);
+  child.stderr.on('data', note);
   child.on('exit', (code) => {
     try { fs.unlinkSync(file); } catch { /* schon weg */ }
     if (proc !== child) return;
@@ -217,7 +267,8 @@ async function start() {
     hooks.applyProxy().catch(() => {});
     if (restarts < 3) {
       restarts += 1;
-      setTimeout(() => { if (cfg().enabled && !proc) start().catch(() => {}); }, 2000 * restarts);
+      const was = run;
+      setTimeout(() => { if (cfg().enabled && !proc && was === run) start().catch(() => {}); }, 2000 * restarts);
     }
   });
   setTimeout(() => { try { fs.unlinkSync(file); } catch { /* egal */ } }, 4000);
@@ -231,9 +282,14 @@ async function start() {
   // Tunnel testen: Verkehr anstoßen und auf den WireGuard-Handschlag warten.
   setState({ phase: 'verbindet-test' });
   await hooks.applyProxy();
-  hooks.ipInfo().then((info) => {
-    if (proc === child && info && info.ip) setState({ ip: info.ip, land: info.land || '', code: info.code || '' });
+  const showIp = () => hooks.ipInfo().then((info) => {
+    if (proc !== child || !info || !info.ip) return;
+    const code = laender.clean(info.code);
+    setState({ ip: info.ip, land: laender.name(code) || info.land || '', code, cc: code || state.cc });
+    // Webseiten sehen dieses Land – das gilt mehr als der Dateiname.
+    if (code && profile.cc !== code) save({ profiles: cfg().profiles.map((p) => (p.id === profile.id ? { ...p, cc: code } : p)) });
   }).catch(() => {});
+  showIp();
   const shook = await waitFor(async () => { const age = await handshakeAge(); return age !== null && age < 300; }, 15000);
   if (proc !== child) return state;
   if (!shook) {
@@ -243,10 +299,8 @@ async function start() {
   }
   restarts = 0;
   setState({ phase: 'verbunden', since: Date.now() });
-  await hooks.applyProxy();
-  if (!state.ip) {
-    hooks.ipInfo().then((info) => { if (proc === child && info && info.ip) setState({ ip: info.ip, land: info.land || '', code: info.code || '' }); }).catch(() => {});
-  }
+  remember(profile.id);
+  if (!state.ip) showIp();
   clearInterval(healthTimer);
   healthTimer = setInterval(async () => {
     if (proc !== child) return clearInterval(healthTimer);
@@ -257,6 +311,67 @@ async function start() {
   }, 10000);
   return state;
 }
+
+// ── Land ohne Konto: Weg durch das Tor-Netz ───────────────────
+async function startTor(cc, mine) {
+  stop(true);
+  stopping = false;
+  setState({ phase: 'verbindet', error: '', ip: '', land: '', code: '', profile: laender.name(cc), since: 0, progress: 0, kind: 'tor', cc });
+  await hooks.applyProxy(); // Not-Aus sofort aktiv
+  const current = () => mine === run && cfg().enabled;
+  const fail = async (err) => {
+    if (!current()) return state;
+    for (const w of torland.warnings()) log.push('Tor: ' + w);
+    log.splice(0, Math.max(0, log.length - 60));
+    setState({ phase: 'fehler', error: String((err && err.message) || err) });
+    await hooks.applyProxy();
+    return state;
+  };
+  try {
+    await torland.start((progress) => { if (current()) setState({ progress }); });
+    if (!current()) return state;
+    if (torland.exits().length) save({ torLaender: torland.exits() });
+    await torland.setCountry(cc);
+  } catch (err) {
+    return fail(err);
+  }
+  if (!current()) return state;
+  setState({ phase: 'verbindet-test', port: torland.port(), progress: 100 });
+  await hooks.applyProxy();
+  // Erst „verbunden“ melden, wenn wirklich eine Antwort durch das gewählte Land kam.
+  let ip = '';
+  for (let i = 0; i < 3 && !ip && current(); i++) {
+    try { ip = await hooks.torIp(); } catch { await new Promise((r) => setTimeout(r, 800)); }
+  }
+  if (!current()) return state;
+  if (!ip) return fail(new Error(`${laender.name(cc)}: Hier kommt gerade nichts durch. Versuch es noch mal oder nimm ein anderes Land.`));
+  let code = await torland.countryOf(ip);
+  // Falsches Land erwischt? Neue Wege bauen lassen und noch mal nachsehen.
+  for (let i = 0; i < 2 && code && code !== cc && current(); i++) {
+    try {
+      await torland.setCountry(cc);
+      ip = await hooks.torIp();
+      code = await torland.countryOf(ip);
+    } catch (err) { return fail(err); }
+  }
+  if (!current()) return state;
+  remember('tor:' + cc);
+  setState({ phase: 'verbunden', since: Date.now(), ip, code: code || cc, land: laender.name(code || cc) });
+  restarts = 0;
+  return state;
+}
+
+torland.whenLost(() => {
+  if (!cfg().enabled || state.kind !== 'tor') return;
+  // Unerwartet beendet: Not-Aus bleibt, Katti versucht es neu.
+  setState({ phase: 'fehler', error: 'Die Verbindung über Tor ist abgerissen.' });
+  hooks.applyProxy().catch(() => {});
+  if (restarts < 3) {
+    restarts += 1;
+    const was = run;
+    setTimeout(() => { if (cfg().enabled && was === run) start().catch(() => {}); }, 2000 * restarts);
+  }
+});
 
 async function waitFor(fn, ms) {
   const end = Date.now() + ms;
@@ -274,7 +389,18 @@ function stop(quiet) {
     try { proc.kill(); } catch { /* egal */ }
     proc = null;
   }
-  if (!quiet) setState({ phase: 'aus', port: null, infoPort: null, error: '', ip: '', land: '' });
+  if (!quiet) {
+    run += 1;
+    torland.release();
+    setState({ phase: 'aus', port: null, infoPort: null, error: '', ip: '', land: '', code: '', progress: 0, kind: '', cc: '' });
+  }
+}
+
+// Katti wird beendet: keine Hilfsprogramme zurücklassen (sonst sperren sie auch das nächste Update).
+function shutdown() {
+  run += 1;
+  stop(true);
+  torland.stop();
 }
 
 async function restart() {
@@ -285,7 +411,11 @@ async function restart() {
 
 async function setEnabled(on) {
   const c = cfg();
-  if (on && !c.profiles.length) throw new Error('Füge zuerst eine WireGuard-Datei hinzu.');
+  if (on && !usable(c.active)) {
+    if (!c.profiles.length) throw new Error('Wähl zuerst ein Land aus.');
+    save({ active: c.profiles[0].id });
+  }
+  if (on && torCountry(cfg().active) && !c.torOk) throw new Error('hinweis');
   save({ enabled: !!on });
   if (on) { restarts = 0; await start(); } else { stop(); await hooks.applyProxy(); }
   return status();
@@ -303,10 +433,34 @@ function status() {
     code: state.code,
     profile: state.profile,
     since: state.since,
+    progress: state.progress,
+    kind: c.enabled ? state.kind : '',
     active: c.active,
-    profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, endpoint: p.endpoint })),
+    usable: usable(c.active),
+    // Steht die Verbindung, zählt das Land, das Webseiten wirklich sehen.
+    activeCc: (c.enabled && state.phase === 'verbunden' && state.code) || torCountry(c.active) || (c.enabled && state.cc) || (c.profiles.find((p) => p.id === c.active) || {}).cc || '',
+    profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, endpoint: p.endpoint, cc: p.cc || '', land: laender.name(p.cc) })),
     log: log.slice(-8)
   };
+}
+
+// Bis zur ersten Verbindung eine übliche Auswahl, danach die Länder, die wirklich gerade Ausgänge haben.
+const TOR_START = ['DE', 'NL', 'US', 'SE', 'CH', 'AT', 'FR', 'PL', 'RO', 'FI', 'NO', 'GB', 'CA', 'LU'];
+
+// Alles, was die Länder-Auswahl braucht (nur für sie, damit der normale Zustand klein bleibt).
+function choices() {
+  const c = cfg();
+  const live = c.torLaender.filter((e) => e && laender.clean(e.cc) && e.n >= 2).map((e) => laender.clean(e.cc));
+  const byName = (a, b) => a.land.localeCompare(b.land, 'de');
+  const tor = torland.available()
+    ? (live.length ? live : TOR_START).map((cc) => ({ id: 'tor:' + cc, cc, land: laender.name(cc), search: laender.searchText(cc) })).sort(byName)
+    : [];
+  const fast = c.profiles.map((p) => ({
+    id: p.id, cc: p.cc || '', land: laender.name(p.cc) || p.name, server: p.name,
+    search: (laender.searchText(p.cc) + ' ' + p.name).toLowerCase()
+  })).sort(byName);
+  const all = [...fast, ...tor];
+  return { fast, tor, recent: c.recent.map((id) => all.find((e) => e.id === id)).filter(Boolean), torOk: c.torOk };
 }
 
 function init(h) {
@@ -321,7 +475,8 @@ function init(h) {
 
 // Nur für den Selbsttest: Absturz des Bausteins nachstellen (Not-Aus prüfen).
 function simulateCrash() {
-  if (proc) { try { proc.kill('SIGKILL'); } catch { /* egal */ } }
+  const pid = state.kind === 'tor' ? torland.pid() : proc && proc.pid;
+  if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* egal */ } }
 }
 
-module.exports = { simulateCrash, init, start, stop, restart, setEnabled, addProfile, removeProfile, selectProfile, status, rules, parse, binary, handshakeAge };
+module.exports = { simulateCrash, shutdown, connect, acceptTor, choices, helperPid: () => (state.kind === 'tor' ? torland.pid() : proc && proc.pid), init, start, stop, restart, setEnabled, addProfile, removeProfile, selectProfile, status, rules, parse, binary, handshakeAge };

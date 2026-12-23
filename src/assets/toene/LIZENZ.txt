@@ -1,0 +1,8 @@
+Kattis Stimme
+
+miau-1, miau-2, miau-3, miau-klein:
+  bearbeitet (weicher, leiser, andere Tonhöhen) aus „meow.wav“ des Spiels Brain Party,
+  Copyright 2010 Paul Hudson, GPL-3.0 oder neuer – https://launchpad.net/brainparty
+
+schnurren, schnurren-lang:
+  für Katti berechnet, keine Aufnahme. GPL-3.0 oder neuer wie Katti selbst.

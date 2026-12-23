@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: data:; style-src 'self' katti: 'unsafe-inline'; script-src 'self' katti:">
+  <title>Downloads</title>
+  <link rel="icon" href="katti://assets/logo.svg">
+  <link rel="stylesheet" href="katti://assets/katti.css">
+  <link rel="stylesheet" href="list.css">
+  <link rel="stylesheet" href="settings.css">
+  <style>
+    .stopp { display: flex; align-items: center; gap: 16px; }
+    .stopp .label { flex: 1; }
+    .row.held { background: rgba(255, 154, 60, 0.1); }
+    .row .state { color: var(--muted); }
+    .row .buttons { display: flex; gap: 6px; flex: none; }
+    .dl-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--card-2); overflow: hidden; }
+    .dl-bar i { display: block; height: 100%; background: var(--accent); }
+    .kind { width: 38px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--card-2); color: var(--muted); font-size: 11px; font-weight: 700; }
+    .row .main b.gone { text-decoration: line-through; opacity: 0.6; }
+    .row button.name { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <img src="katti://assets/logo.svg" alt="" class="logo">
+      <div class="grow">
+        <h1>Downloads</h1>
+        <p class="sub" id="count"></p>
+      </div>
+      <div class="actions">
+        <button id="folder" class="btn">Ordner öffnen</button>
+        <button id="clear" class="btn">Liste leeren</button>
+      </div>
+    </header>
+    <section class="card stopp">
+      <span class="label"><b>Download-Stopp</b><br><span class="sub">Katti hält jede Datei an, die eine Seite laden will, und fragt dich erst. Was du selbst per Rechtsklick speicherst, lädt sofort.</span></span>
+      <label class="switch"><input id="stop" type="checkbox" aria-label="Download-Stopp"><span></span></label>
+    </section>
+    <ul id="list" class="list"></ul>
+    <p class="note">„Liste leeren“ entfernt nur die Einträge hier. Die Dateien bleiben in deinem Downloads-Ordner. Downloads aus privaten Tabs und Tor-Tabs vergisst Katti beim Beenden.</p>
+  </main>
+  <script src="downloads.js"></script>
+</body>
+</html>

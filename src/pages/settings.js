@@ -302,14 +302,13 @@
     const phase = v.enabled ? v.phase : 'aus';
     st.className = phase === 'verbunden' ? 'vpnstate-on' : phase === 'fehler' ? 'vpnstate-bad' : '';
     st.textContent = !v.available ? 'Der VPN-Baustein fehlt in dieser Katti-Version.'
-      : !v.profiles.length ? 'Noch nicht eingerichtet – füge unten eine WireGuard-Datei hinzu.'
-      : phase === 'aus' ? 'Aus.'
+      : phase === 'aus' ? (v.usable || v.profiles.length ? 'Aus.' : 'Aus. Wähl oben in der Leiste ein Land oder füg unten eine VPN-Datei hinzu.')
       : phase === 'verbunden' ? `Verbunden${v.profile ? ' mit ' + v.profile : ''}${v.ip ? ' · deine Adresse: ' + v.ip : ''}${v.land ? ' (' + v.land + ')' : ''}`
       : phase === 'fehler' ? `Nicht verbunden – Not-Aus aktiv. ${v.error || ''}`
       : 'Verbindet …';
     const on = $('#vpnon');
     on.checked = !!v.enabled;
-    on.disabled = !v.available || !v.profiles.length;
+    on.disabled = !v.enabled && !v.usable && !v.profiles.length;
     const box = $('#vpnprofiles');
     box.textContent = '';
     for (const p of v.profiles) {
@@ -322,7 +321,10 @@
       const text = document.createElement('div');
       text.className = 'grow';
       const name = document.createElement('b'); name.textContent = p.name;
-      const sub = document.createElement('small'); sub.textContent = p.endpoint;
+      const sub = document.createElement('small'); sub.textContent = [p.land, p.endpoint].filter(Boolean).join(' · ');
+      const flag = document.createElement('img');
+      flag.alt = ''; flag.width = 24; flag.height = 18; flag.style.borderRadius = '3px';
+      if (p.cc) flag.src = `katti://flaggen/${p.cc.toLowerCase()}.svg`; else flag.style.visibility = 'hidden';
       text.append(name, sub);
       const del = document.createElement('button');
       del.className = 'btn small'; del.textContent = 'Löschen';
@@ -330,7 +332,7 @@
         if (!confirm(`VPN-Verbindung „${p.name}“ löschen?`)) return;
         renderVpn(await katti.vpnRemove(p.id));
       });
-      row.append(radio, text, del);
+      row.append(radio, flag, text, del);
       box.appendChild(row);
     }
     const logLines = (v.log || []).join('\n');
@@ -340,16 +342,23 @@
   async function addVpn(text, fileName) {
     vpnMsg('Prüfe die Datei …');
     const res = await katti.vpnAdd(text, fileName || '');
-    if (!res || !res.ok) return vpnMsg((res && res.error) || 'Das hat nicht geklappt.', 'bad');
+    if (!res || !res.ok) { vpnMsg((res && res.error) || 'Das hat nicht geklappt.', 'bad'); return false; }
     renderVpn(res.status);
     vpnMsg(`✓ „${res.profile.name}“ hinzugefügt.${res.status.enabled ? '' : ' Schalte das VPN oben ein.'}`, 'good');
     $('#vpnpaste').value = '';
     $('#vpnpastebox').hidden = true;
+    return true;
   }
-  async function readFile(file) {
-    if (!file) return;
-    if (file.size > 20000) return vpnMsg('Die Datei ist zu groß für eine WireGuard-Datei.', 'bad');
-    addVpn(await file.text(), file.name);
+  async function readFiles(files) {
+    const bad = [];
+    let good = 0;
+    for (const file of files) {
+      if (file.size <= 20000 && await addVpn(await file.text(), file.name)) good++;
+      else bad.push(file.name);
+    }
+    if (files.length > 1 || bad.length) {
+      vpnMsg([good ? `✓ ${good} hinzugefügt.` : '', bad.length ? `Keine gültige WireGuard-Datei: ${bad.join(', ')}` : ''].filter(Boolean).join(' '), bad.length ? 'bad' : 'good');
+    }
   }
 
   function render() {
@@ -358,6 +367,13 @@
     const name = $('#name');
     if (document.activeElement !== name) name.value = cfg.name || '';
     $('#restore').checked = !!cfg.restoreSession;
+    $('#dlstop').checked = !!cfg.downloadStop;
+    const ton = cfg.toene || {};
+    $('#tonan').checked = !!ton.an;
+    if (document.activeElement !== $('#tonlaut')) $('#tonlaut').value = ton.laut || 60;
+    const sites = cfg.adblockOffSites || [];
+    $('#adoffsites').hidden = !sites.length;
+    $('#adofflist').replaceChildren(...sites.map((site) => el('button', { class: 'btn small', title: 'Werbung hier wieder blockieren', text: site + '  ×', onclick: async () => { cfg = await katti.adblockSiteOn(site); render(); } })));
     renderEngines();
     renderAdblock();
     renderSidebar();
@@ -372,6 +388,11 @@
   // ── Eingaben ─────────────────────────────────
   $('#name').addEventListener('change', (e) => save({ name: e.target.value }));
   $('#adblock').addEventListener('change', (e) => save({ adblock: e.target.checked }));
+  $('#dlstop').addEventListener('change', (e) => save({ downloadStop: e.target.checked }));
+  $('#tonan').addEventListener('change', (e) => save({ toene: { an: e.target.checked } }));
+  $('#tonlaut').addEventListener('change', async (e) => { await save({ toene: { laut: Number(e.target.value) } }); katti.ton('miau'); });
+  $('#tonmiau').addEventListener('click', () => katti.ton('miau'));
+  $('#tonschnurr').addEventListener('click', () => katti.ton('schnurren'));
   $('#ytblock').addEventListener('change', (e) => save({ youtubeAdblock: e.target.checked }));
   $('#cookiebanner').addEventListener('change', (e) => save({ cookieBanner: e.target.checked }));
   $('#httpsonly').addEventListener('change', (e) => save({ httpsOnly: e.target.checked }));
@@ -407,10 +428,10 @@
   });
   $('#vpnon').addEventListener('change', async (e) => {
     const res = await katti.vpnEnable(e.target.checked);
-    if (res && res.error) vpnMsg(res.error, 'bad');
+    if (res && res.error) vpnMsg(res.error === 'hinweis' ? 'Schalte dieses Land einmal oben über die Flagge in der Leiste ein.' : res.error, 'bad');
     renderVpn(res);
   });
-  $('#vpnfile').addEventListener('change', (e) => { readFile(e.target.files[0]); e.target.value = ''; });
+  $('#vpnfile').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; readFiles(files); });
   $('#vpnpastebtn').addEventListener('click', () => { $('#vpnpastebox').hidden = !$('#vpnpastebox').hidden; $('#vpnpaste').focus(); });
   $('#vpnpastesave').addEventListener('click', () => addVpn($('#vpnpaste').value, ''));
   const drop = $('#vpnadd');
@@ -419,7 +440,7 @@
   drop.addEventListener('drop', (e) => {
     e.preventDefault();
     drop.classList.remove('drag');
-    readFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+    readFiles([...e.dataTransfer.files]);
   });
   // Solange die Seite offen ist, den VPN-Stand frisch halten.
   setInterval(async () => { if (!document.hidden) { try { renderVpn(await katti.vpnStatus()); } catch { /* egal */ } } }, 2000);

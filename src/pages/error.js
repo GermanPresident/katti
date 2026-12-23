@@ -26,7 +26,7 @@
     text = 'Solange der VPN-Tunnel nicht steht, lässt Katti nichts ins Internet (Not-Aus). Die Seite lädt gleich von selbst.';
   } else if (vpnState === 'fehler') {
     title = 'VPN nicht verbunden – Not-Aus aktiv';
-    text = 'Katti lässt ohne VPN nichts ins Internet, damit deine echte Adresse nicht sichtbar wird. Wähl oben beim VPN-Knopf einen anderen Server oder schalte das VPN aus.';
+    text = 'Katti lässt ohne VPN nichts ins Internet, damit deine echte Adresse nicht sichtbar wird. Wähl oben neben dem VPN-Knopf ein anderes Land oder schalte das VPN aus.';
   } else if (code === 'crash') {
     title = 'Dieser Tab ist abgestürzt';
     text = 'Das passiert manchmal bei sehr schweren Seiten. Einfach nochmal laden.';

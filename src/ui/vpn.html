@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: data:; style-src 'self' katti:; script-src 'self' katti:">
+  <title>VPN-Land wählen</title>
+  <link rel="stylesheet" href="vpn.css">
+</head>
+<body>
+  <main id="card">
+    <header id="head" class="aus">
+      <img id="headflag" alt="" hidden>
+      <div class="headtext">
+        <b id="title">VPN ist aus</b>
+        <span id="sub" role="status"></span>
+      </div>
+      <button id="power" role="switch" aria-checked="false" aria-label="VPN ein- oder ausschalten"><i></i></button>
+      <div id="bar" hidden><i></i></div>
+    </header>
+
+    <div id="after" hidden><span>Offene Seiten zeigen das neue Land erst nach dem Neuladen.</span><button id="reload" class="link">Seite neu laden</button></div>
+
+    <section id="ask" hidden>
+      <p><b id="asktitle"></b></p>
+      <p>Dieser Weg braucht kein Konto, weil er durch das Tor-Netz läuft. Er ist langsamer als ein normales VPN. Google, YouTube, Banken und Shops fragen dabei öfter nach, wollen eine neue Anmeldung oder sperren dich kurz aus.</p>
+      <p>Für Seiten, auf denen du angemeldet bist, nimm lieber ein schnelles Land mit VPN-Datei.</p>
+      <div class="row"><button id="askyes" class="primary">Verstanden, verbinden</button><button id="askno">Abbrechen</button></div>
+    </section>
+
+    <div id="pick">
+      <input id="search" type="text" placeholder="Land suchen" aria-label="Land suchen" spellcheck="false" autocomplete="off">
+      <div id="list" role="listbox" aria-label="Länder"></div>
+    </div>
+
+    <footer>
+      <button id="add">VPN-Datei hinzufügen</button>
+      <button id="settings">Einstellungen</button>
+    </footer>
+    <p id="msg" role="status" hidden></p>
+  </main>
+  <script src="vpn.js"></script>
+</body>
+</html>

@@ -5,7 +5,7 @@
 // ─────────────────────────────────────────────────────────────
 const {
   app, BrowserWindow, WebContentsView, Menu, ipcMain, protocol, session,
-  shell, clipboard, screen,
+  shell, clipboard, screen, dialog,
   components // nur in castLabs-Electron (Widevine für Netflix & Co.) vorhanden
 } = require('electron');
 const path = require('path');
@@ -22,8 +22,10 @@ const extensions = require('./extensions');
 const translate = require('./translate');
 const popups = require('./popups');
 const vpn = require('./vpn');
+const laender = require('./laender');
 const shield = require('./shield');
 const bookmarks = require('./bookmarks');
+const dl = require('./downloads');
 const defaultBrowser = require('./defaultbrowser');
 
 // Nur für den Selbsttest: eine YouTube-Attrappe auf dem eigenen Rechner statt der echten Seite.
@@ -47,11 +49,13 @@ const PAGE_FILES = {
   korb: 'korb.html',
   erweiterungen: 'extensions.html',
   tor: 'tor.html',
-  lesezeichen: 'bookmarks.html'
+  lesezeichen: 'bookmarks.html',
+  downloads: 'downloads.html'
 };
 const HISTORY_PAGE = 'katti://verlauf/';
 const BOOKMARKS_PAGE = 'katti://lesezeichen/';
 const KORB_PAGE = 'katti://korb/';
+const DOWNLOADS_PAGE = 'katti://downloads/';
 const EXT_PAGE = 'katti://erweiterungen/';
 const WEBSTORE = 'https://chromewebstore.google.com/';
 const NAG_PAUSE = 10 * 60 * 1000;
@@ -59,7 +63,8 @@ const ROOTS = {
   ui: path.join(__dirname, 'ui'),
   assets: path.join(__dirname, 'assets'),
   pages: path.join(__dirname, 'pages'),
-  uebersetzer: path.join(__dirname, 'gen', 'uebersetzer')
+  uebersetzer: path.join(__dirname, 'gen', 'uebersetzer'),
+  flaggen: path.join(__dirname, 'gen', 'flaggen')
 };
 const TABSTRIP_HEIGHT = 40;
 const COLORS = { page: '#121216', strip: '#17171d', text: '#ece8e1' };
@@ -73,7 +78,8 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.json': 'application/json; charset=utf-8',
   '.woff2': 'font/woff2',
-  '.wasm': 'application/wasm'
+  '.wasm': 'application/wasm',
+  '.ogg': 'audio/ogg'
 };
 const CSP = [
   "default-src 'self' katti:",
@@ -140,8 +146,6 @@ let sidebar = null;
 let sidebarOpen = false;
 let htmlFullscreen = false;
 let userFullscreen = false;
-const downloads = new Map();
-let nextDownloadId = 1;
 let stateTimer = null;
 let sessionTimer = null;
 const pendingUrls = [];
@@ -242,11 +246,15 @@ async function kattiProtocolHandler(request) {
   try { u = new URL(request.url); } catch { return new Response('Ungültig', { status: 400 }); }
   let root;
   let rel = decodeURIComponent(u.pathname || '/');
-  if (u.hostname === 'ui') {
+  if (u.hostname === 'ui' && rel.startsWith('/toene/')) {
+    root = ROOTS.assets; // Kattis Töne: die Leiste darf nur von ihrer eigenen Adresse laden
+  } else if (u.hostname === 'ui') {
     root = ROOTS.ui;
     if (rel === '/' || rel === '') rel = '/index.html';
   } else if (u.hostname === 'assets') {
     root = ROOTS.assets;
+  } else if (u.hostname === 'flaggen') {
+    root = ROOTS.flaggen;
   } else if (PAGE_FILES[u.hostname]) {
     root = ROOTS.pages;
     if (rel === '/' || rel === '') rel = '/' + PAGE_FILES[u.hostname];
@@ -308,7 +316,8 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      autoplayPolicy: 'no-user-gesture-required' // Kattis leise Töne
     }
   };
   if (bounds) { options.x = bounds.x; options.y = bounds.y; }
@@ -329,13 +338,14 @@ function createWindow() {
   setTimeout(show, 3000);
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
-    win.on(ev, () => { layout(); scheduleState(); });
+    win.on(ev, () => { closeVpnPanel(false); hideCard(); layout(); scheduleState(); });
   }
   win.on('close', () => { saveWindowState(); saveSessionNow(); quitting = true; });
   win.on('closed', () => { win = null; app.quit(); });
 
   const ui = win.webContents;
   ui.on('before-input-event', shortcutHandler(null));
+  ui.on('context-menu', (_e, params) => showFieldMenu(ui, params, true));
   ui.setWindowOpenHandler(() => ({ action: 'deny' }));
   ui.on('will-navigate', (e) => e.preventDefault());
   ui.loadURL('katti://ui/').catch((err) => console.error('[Katti] Leiste konnte nicht laden:', err));
@@ -360,11 +370,12 @@ function layout() {
     sidebar.setVisible(sideW > 0);
     if (sideW) sidebar.setBounds({ x: w - sideW, y: top, width: sideW, height });
   }
+  if (vpnPanel && vpnPanelOpen) placeVpnPanel();
 }
 
 // ── Tabs ─────────────────────────────────────────────────────
 function createTab(url = NEWTAB, opts = {}) {
-  const { activate = true, afterId = null, lazy = false, title = '', kind = 'normal', lastActive = null, user = false } = opts;
+  const { activate = true, afterId = null, lazy = false, title = '', kind = 'normal', lastActive = null, user = false, pinned = false } = opts;
   // Beim Herunterfahren darf nichts Neues entstehen (Chromium bricht sonst hart ab).
   if (quitting || !win || win.isDestroyed()) return null;
   const webPreferences = {
@@ -392,7 +403,8 @@ function createTab(url = NEWTAB, opts = {}) {
     kind,
     createdAt: Date.now(),
     lastActive: Number.isFinite(lastActive) ? lastActive : Date.now(),
-    historyId: null
+    historyId: null,
+    pinned: !!pinned && kind === 'normal'
   };
   tabs.set(tab.id, tab);
   if (afterId != null && order.includes(afterId)) {
@@ -404,8 +416,10 @@ function createTab(url = NEWTAB, opts = {}) {
   } else {
     order.push(tab.id);
   }
+  sortPinned();
   view.setVisible(false);
   win.contentView.addChildView(view);
+  if (vpnPanel && vpnPanelOpen) win.contentView.addChildView(vpnPanel); // Auswahl bleibt oben
   wireTab(tab);
   applyWebRtc(tab);
   if (kind === 'normal') extensions.addTab(tab.wc, win);
@@ -588,6 +602,7 @@ function onVpnChange() {
   for (const t of tabs.values()) applyWebRtc(t);
   // Sobald der Tunnel steht, Tabs neu laden, die beim Verbinden ins Leere liefen.
   if (st.phase === 'verbunden' && lastVpnPhase !== 'verbunden') {
+    if (started) ton('schnurren');
     for (const t of tabs.values()) {
       if (alive(t) && t.loadFailed && !t.pendingUrl && (t.wc.getURL() || '').startsWith('katti://fehler')) {
         const url = t.loadFailed;
@@ -598,32 +613,138 @@ function onVpnChange() {
   }
   lastVpnPhase = st.phase;
   scheduleState();
+  sendVpnPanel();
   broadcastConfig();
 }
 
-function showVpnMenu(x, y) {
-  const st = vpn.status();
-  const items = [];
-  const phaseText = { aus: 'VPN ist aus', verbindet: 'VPN verbindet …', 'verbindet-test': 'VPN verbindet …', verbunden: 'VPN ist an', fehler: 'VPN-Fehler – nichts geht raus (Not-Aus)' };
-  items.push({ label: phaseText[st.phase] || 'VPN', enabled: false });
-  if (st.phase === 'verbunden' && st.ip) items.push({ label: `Deine Adresse: ${st.ip}${st.land ? ' · ' + st.land : ''}`, enabled: false });
-  if (st.phase === 'fehler' && st.error) items.push({ label: st.error.slice(0, 90), enabled: false });
-  items.push(SEP);
-  if (st.profiles.length) {
-    items.push({
-      label: st.enabled ? 'VPN ausschalten' : 'VPN einschalten',
-      click: () => { vpn.setEnabled(!st.enabled).catch(() => {}); }
+// Länder-Auswahl: eine kleine Karte unter dem VPN-Knopf, die über der Webseite schwebt.
+const VPN_PANEL = { width: 356, height: 560, edge: 14 }; // edge: Platz für den Schatten
+let vpnPanel = null;
+let vpnPanelOpen = false;
+let vpnPanelClosedAt = 0;
+let vpnPanelOpenedAt = 0;
+let vpnDialog = false;
+let vpnPanelHint = '';
+let vpnPanelRight = null; // rechte Kante des VPN-Knopfs
+
+function vpnPanelData() {
+  return { ...vpn.status(), ...vpn.choices() };
+}
+
+function sendVpnPanel(extra) {
+  if (vpnPanel && vpnPanelOpen && !vpnPanel.webContents.isDestroyed()) vpnPanel.webContents.send('vpn:zustand', { ...vpnPanelData(), ...(extra || {}) });
+}
+
+function placeVpnPanel(right) {
+  if (Number.isFinite(right)) vpnPanelRight = right;
+  const [w, h] = win.getContentSize();
+  const { width, height, edge } = VPN_PANEL;
+  const anchor = vpnPanelRight === null ? w - 60 : Math.round(vpnPanelRight);
+  const x = Math.max(4 - edge, Math.min(w - width - edge - 4, anchor - width - edge));
+  vpnPanel.setBounds({ x, y: uiHeight - edge + 2, width: width + 2 * edge, height: Math.max(200, Math.min(height, h - uiHeight - 6)) + 2 * edge });
+}
+
+function openVpnPanel(right, hint) {
+  if (!win || win.isDestroyed() || quitting) return;
+  if (vpnPanelOpen && !hint) return closeVpnPanel(true);
+  // Der Klick auf den Knopf hat die Karte gerade erst geschlossen: nicht gleich wieder öffnen.
+  if (!hint && Date.now() - vpnPanelClosedAt < 250) return;
+  if (!vpnPanel) {
+    vpnPanel = new WebContentsView({
+      webPreferences: { preload: path.join(__dirname, 'preload-vpn.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
     });
-    if (st.profiles.length > 1) {
-      items.push(SEP, { label: 'Server', enabled: false });
-      for (const p of st.profiles) {
-        items.push({ label: p.name, type: 'radio', checked: p.id === st.active, click: () => { vpn.selectProfile(p.id); scheduleState(); } });
-      }
-    }
-    items.push(SEP);
+    vpnPanel.setBackgroundColor('#00000000');
+    const wc = vpnPanel.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (e) => e.preventDefault());
+    wc.on('context-menu', (_e, params) => showFieldMenu(wc, params, false));
+    wc.on('blur', () => { if (!vpnDialog && Date.now() - vpnPanelOpenedAt > 200) closeVpnPanel(false); });
+    wc.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && (input.key === 'Escape' || shortcutAction(input) === 'vpn')) { e.preventDefault(); closeVpnPanel(true); }
+    });
+    wc.loadURL('katti://ui/vpn.html').catch(() => {});
   }
-  items.push({ label: st.profiles.length ? 'VPN-Einstellungen …' : 'VPN einrichten (kostenlos) …', click: () => openKattiPage(SETTINGS + '#vpn') });
-  popupMenu(items, x, y);
+  vpnPanelOpen = true;
+  vpnPanelOpenedAt = Date.now();
+  win.contentView.addChildView(vpnPanel); // nach ganz oben
+  vpnPanel.setVisible(true);
+  placeVpnPanel(right);
+  vpnPanel.webContents.focus();
+  vpnPanelHint = hint || '';
+  sendVpnPanel({ neu: true, hinweis: vpnPanelHint });
+}
+
+function closeVpnPanel(focusPage) {
+  if (!vpnPanel || !vpnPanelOpen) return;
+  vpnPanelOpen = false;
+  vpnPanelClosedAt = Date.now();
+  vpnPanel.setVisible(false);
+  if (focusPage && alive(active())) active().wc.focus();
+}
+
+// Ein Klick auf den VPN-Knopf: an oder aus. Ohne gewähltes Land öffnet sich die Auswahl.
+function toggleVpn(right) {
+  const st = vpn.status();
+  if (!st.enabled && !st.usable && !st.profiles.length) return openVpnPanel(right);
+  vpn.setEnabled(!st.enabled).then(onVpnChange).catch((err) => {
+    openVpnPanel(right, err && err.message === 'hinweis' ? st.active : '');
+  });
+}
+
+async function vpnConnect(id) {
+  try {
+    await vpn.connect(id);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+}
+
+// WireGuard-Dateien hinzufügen, gern mehrere auf einmal (eine pro Land).
+function addVpnFiles(files) {
+  const added = [];
+  const errors = [];
+  for (const f of files) {
+    try {
+      if (fs.statSync(f).size > 20000) throw new Error('zu groß für eine WireGuard-Datei');
+      added.push(vpn.addProfile(fs.readFileSync(f, 'utf8'), path.basename(f)));
+    } catch (err) { errors.push(`${path.basename(f)}: ${(err && err.message) || err}`); }
+  }
+  onVpnChange();
+  return { added, errors };
+}
+
+async function pickVpnFiles() {
+  vpnDialog = true;
+  try {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'WireGuard-Dateien wählen (mehrere möglich)',
+      buttonLabel: 'Hinzufügen',
+      filters: [{ name: 'WireGuard-Datei', extensions: ['conf'] }],
+      properties: ['openFile', 'multiSelections']
+    });
+    if (r.canceled) return { added: 0, errors: [] };
+    const res = addVpnFiles(r.filePaths);
+    return { added: res.added.length, errors: res.errors };
+  } finally {
+    vpnDialog = false;
+    if (vpnPanelOpen) vpnPanel.webContents.focus();
+  }
+}
+
+// Frisch heruntergeladene WireGuard-Datei? Dann anbieten, sie gleich als Land zu übernehmen.
+function offerVpnFile(file) {
+  try {
+    if (!/\.conf$/i.test(file) || fs.statSync(file).size > 20000) return;
+    const text = fs.readFileSync(file, 'utf8');
+    const { endpoint } = vpn.parse(text);
+    const cc = laender.detect({ text, fileName: file, host: endpoint.replace(/:\d+$/, ''), geoFile: network.geoFile() });
+    setBanner({
+      kind: 'vpndatei', level: 0, file,
+      text: `VPN-Datei erkannt${cc ? `: ${laender.name(cc)}` : ''}. In deine VPN-Länder aufnehmen?`,
+      actions: [{ id: 'vpndatei', label: 'Hinzufügen', primary: true }, { id: 'ok', label: 'Nein' }]
+    });
+  } catch { /* keine WireGuard-Datei */ }
 }
 
 // ── Pop-up-Schutz ────────────────────────────────────────────
@@ -633,6 +754,8 @@ let popupTotal = 0;
 function siteSetting(key, site) {
   return (config.get()[key] || []).includes(site);
 }
+
+const siteOfTab = (t) => (/^https?:/i.test(currentUrl(t) || '') ? popups.siteOf(currentUrl(t)) : '');
 
 function toggleSiteSetting(key, site, on) {
   const list = (config.get()[key] || []).filter((s) => s !== site);
@@ -759,12 +882,39 @@ function handleWindowOpen(tab, { url, disposition, features }) {
   return { action: 'deny' };
 }
 
+// Angeheftete Tabs stehen immer links.
+function sortPinned() {
+  order = [...order.filter((id) => tabs.get(id) && tabs.get(id).pinned), ...order.filter((id) => !(tabs.get(id) && tabs.get(id).pinned))];
+}
+
+function pinTab(id, on) {
+  const tab = tabs.get(id);
+  if (!tab || tab.kind !== 'normal') return;
+  tab.pinned = !!on;
+  sortPinned();
+  scheduleState();
+  scheduleSessionSave();
+}
+
+// Tab mit der Maus verschoben: neue Stelle in der Reihe.
+function reorderTab(id, index) {
+  const from = order.indexOf(id);
+  if (from < 0 || !Number.isInteger(index)) return;
+  order.splice(from, 1);
+  order.splice(Math.max(0, Math.min(order.length, index)), 0, id);
+  sortPinned();
+  scheduleState();
+  scheduleSessionSave();
+}
+
 function activateTab(id) {
   const tab = tabs.get(id);
   if (!tab) return;
+  hideCard();
   if (activeId !== null && activeId !== id) {
     const old = tabs.get(activeId);
     if (old) {
+      takeThumb(old);
       old.view.setVisible(false);
       if (alive(old)) old.wc.stopFindInPage('clearSelection');
     }
@@ -800,6 +950,7 @@ function closeTab(id) {
   }
   order.splice(idx, 1);
   tabs.delete(id);
+  hideCard();
   for (const t of tabs.values()) if (t.openerId === id) t.openerId = null;
   if (win && !win.isDestroyed()) win.contentView.removeChildView(tab.view);
   try { if (alive(tab)) tab.wc.close(); } catch { /* schon weg */ }
@@ -884,6 +1035,7 @@ function toggleStar() {
   const url = currentUrl(t);
   if (!/^https?:\/\//i.test(url)) return;
   // Stern = Lesezeichen (Schnellzugriffe pflegst du auf der Startseite).
+  if (!bookmarks.findByUrl(url)) ton('miau-klein');
   bookmarks.toggle(url, String(t.wc && !t.wc.isDestroyed() ? t.wc.getTitle() : t.title || hostOf(url)));
   broadcastConfig();
   scheduleState();
@@ -940,6 +1092,7 @@ function checkTabZero() {
   if (peakTabs > budget() && count <= 3) {
     peakTabs = count;
     tabcare.reward(5, 0);
+    ton('schnurren-lang');
     setBanner({
       kind: 'tabzero',
       level: 0,
@@ -976,7 +1129,7 @@ function roundCurrent() {
 }
 
 function startRound() {
-  const list = normalTabs().filter((t) => !currentUrl(t).startsWith(NEWTAB));
+  const list = normalTabs().filter((t) => !t.pinned && !currentUrl(t).startsWith(NEWTAB));
   if (list.length < 2) {
     setBanner({ kind: 'info', level: 0, text: 'Hier gibt es nichts aufzuräumen – Katti ist zufrieden. 😺', actions: [{ id: 'ok', label: 'Okay' }] });
     return;
@@ -1028,6 +1181,7 @@ function finishRound() {
   round = null;
   const s = tabcare.stats();
   const total = r.done + r.korb;
+  if (total) ton('schnurren-lang');
   setBanner({
     kind: 'fertig',
     level: 0,
@@ -1060,6 +1214,15 @@ function bannerAction(id) {
   if (id === 'runde') startRound();
   else if (id === 'korb') openKattiPage(KORB_PAGE);
   else if (id === 'spaeter') lastNag = Date.now();
+  else if (id === 'dlladen' && b) { dl.act(b.dl, 'laden', reloadDownload); showHeldBanner(); }
+  else if (id === 'dlweg' && b) { dl.act(b.dl, 'verwerfen'); showHeldBanner(); }
+  else if (id === 'dlseite') openKattiPage(DOWNLOADS_PAGE);
+  else if (id === 'zeigen' && b && b.file) shell.showItemInFolder(b.file);
+  else if (id === 'vpndatei' && b && b.file) {
+    const { added, errors } = addVpnFiles([b.file]);
+    if (added.length) openVpnPanel(null, 'neu:' + added[0].id);
+    else setBanner({ kind: 'info', level: 2, text: `Das hat nicht geklappt: ${errors[0] || 'unbekannter Fehler'}`, actions: [{ id: 'ok', label: 'Okay' }] });
+  }
   else if (id === 'streng' && b && b.site) toggleSiteSetting('strictSites', b.site, true);
   scheduleState();
   return b;
@@ -1079,7 +1242,7 @@ function autoPark() {
   const hours = Number(config.get().autoKorbHours);
   if (!hours || round) return;
   const limit = Date.now() - hours * 3600 * 1000;
-  const sleepy = normalTabs().filter((t) => t.id !== activeId && !t.audible && (t.lastActive || t.createdAt) < limit &&
+  const sleepy = normalTabs().filter((t) => t.id !== activeId && !t.pinned && !t.audible && (t.lastActive || t.createdAt) < limit &&
     !currentUrl(t).startsWith(NEWTAB));
   if (!sleepy.length) return;
   let moved = 0;
@@ -1169,6 +1332,8 @@ function shortcutAction(input) {
   if (mod && input.shift && key === 'k') return 'sidebar';
   if (mod && input.shift && !input.alt && key === 'n') return 'private';
   if (mod && input.shift && key === 'a') return 'round';
+  if (mod && input.shift && key === 's') return 'screenshot';
+  if ((!isMac && input.control && !input.shift && !input.alt && key === 'j') || (isMac && input.meta && input.alt && key === 'l')) return 'downloads';
   if ((!isMac && input.alt && input.shift && !input.control && key === 'n') || (isMac && input.meta && input.alt && key === 'n')) return 'tor';
   if ((!isMac && input.control && !input.shift && !input.alt && key === 'h') || (isMac && input.meta && !input.shift && key === 'y')) return 'history';
   if (mod && input.shift && key === 't') return 'reopen';
@@ -1204,6 +1369,7 @@ function shortcutAction(input) {
     if (key === 'arrowleft') return 'back';
     if (key === 'arrowright') return 'forward';
     if (key === 'd') return 'address';
+    if (key === 'v') return 'vpn';
     if (key === 'home') return 'home';
   }
   if (key === 'f5') return input.control || input.shift ? 'hardreload' : 'reload';
@@ -1243,6 +1409,9 @@ function runAction(action, sourceWc = null) {
     case 'print': if (target) target.print(); break;
     case 'translate': if (tab) startTranslate(tab); break;
     case 'pip': if (tab) pictureInPicture(tab); break;
+    case 'vpn': sendUI('ui:vpn-open', {}); break;
+    case 'downloads': openKattiPage(DOWNLOADS_PAGE); break;
+    case 'screenshot': if (tab) screenshot(tab, 'kopieren').catch(() => {}); break;
     case 'bookmarks': openKattiPage(BOOKMARKS_PAGE); break;
     case 'zoomin': zoom(tab, 1); break;
     case 'zoomout': zoom(tab, -1); break;
@@ -1334,7 +1503,10 @@ function buildAppMenu() {
         SEP,
         { label: 'Seite übersetzen', accelerator: 'CmdOrCtrl+Shift+U', click: act('translate') },
         { label: 'Video als Bild im Bild', accelerator: 'Alt+P', click: act('pip') },
+        { label: 'VPN-Land wählen …', accelerator: 'Alt+V', click: act('vpn') },
         { label: 'Lesezeichen', accelerator: 'CmdOrCtrl+Shift+O', click: act('bookmarks') },
+        { label: 'Downloads', accelerator: isMac ? 'Alt+Cmd+L' : 'Ctrl+J', click: act('downloads') },
+        { label: 'Bildschirmfoto kopieren', accelerator: 'CmdOrCtrl+Shift+S', click: act('screenshot') },
         SEP,
         { label: 'Vergrößern', accelerator: 'CmdOrCtrl+Plus', click: act('zoomin') },
         { label: 'Verkleinern', accelerator: 'CmdOrCtrl+-', click: act('zoomout') },
@@ -1396,12 +1568,14 @@ function showAppMenu(x, y) {
     { label: 'Drucken …', accelerator: 'CmdOrCtrl+P', click: () => runAction('print') },
     { label: 'Seite übersetzen', accelerator: 'CmdOrCtrl+Shift+U', click: () => runAction('translate') },
     { label: 'Video als Bild im Bild', accelerator: 'Alt+P', click: () => runAction('pip') },
+    { label: 'VPN-Land wählen …', accelerator: 'Alt+V', click: () => runAction('vpn') },
     { label: 'Lesezeichen', accelerator: 'CmdOrCtrl+Shift+O', click: () => runAction('bookmarks') },
+    { label: 'Downloads', accelerator: isMac ? 'Alt+Cmd+L' : 'Ctrl+J', click: () => runAction('downloads') },
+    { label: 'Bildschirmfoto kopieren', accelerator: 'CmdOrCtrl+Shift+S', click: () => runAction('screenshot') },
     SEP,
     { label: 'KI-Seitenleiste', type: 'checkbox', checked: sidebarOpen, accelerator: 'CmdOrCtrl+Shift+K', click: () => runAction('sidebar') },
     { label: 'Vollbild', accelerator: isMac ? 'Ctrl+Cmd+F' : 'F11', click: () => runAction('fullscreen') },
     SEP,
-    { label: 'Downloads-Ordner öffnen', click: () => shell.openPath(app.getPath('downloads')) },
     { label: 'Einstellungen', accelerator: 'CmdOrCtrl+,', click: () => runAction('settings') },
     { label: 'Entwicklertools', click: () => runAction('devtools') },
     SEP,
@@ -1436,21 +1610,71 @@ function showSoundMenu() {
 function showTabMenu(id) {
   const tab = tabs.get(id);
   if (!tab) return;
+  hideCard();
   const muted = alive(tab) && tab.wc.isAudioMuted();
   const idx = order.indexOf(id);
+  const url = currentUrl(tab) || '';
+  const web = /^https?:/i.test(url);
+  const others = (list) => list.filter((x) => x !== id && !(tabs.get(x) || {}).pinned);
   popupMenu([
     { label: 'Neuer Tab daneben', click: () => createTab(NEWTAB, { afterId: id, kind: tab.kind, user: true }) },
     SEP,
     { label: 'Neu laden', click: () => { if (tab.pendingUrl) activateTab(id); else if (alive(tab)) tab.wc.reload(); } },
-    { label: 'Duplizieren', click: () => createTab(currentUrl(tab) || NEWTAB, { afterId: id, kind: tab.kind, user: true }) },
+    { label: 'Duplizieren', click: () => createTab(url || NEWTAB, { afterId: id, kind: tab.kind, user: true }) },
+    { label: tab.pinned ? 'Tab loslösen' : 'Tab anheften', enabled: tab.kind === 'normal', click: () => pinTab(id, !tab.pinned) },
     { label: muted ? 'Ton wieder an' : 'Stummschalten', click: () => { if (alive(tab)) { tab.wc.setAudioMuted(!muted); scheduleState(); } } },
     { label: 'Alle anderen Tabs stummschalten', enabled: order.some((x) => x !== id && alive(tabs.get(x)) && tabs.get(x).audible), click: () => muteOthers(id) },
     SEP,
+    { label: 'Adresse kopieren', enabled: web, click: () => copyText(url) },
+    { label: 'Titel und Adresse kopieren', enabled: web, click: () => copyText(`${tab.title}\n${url}`) },
+    web && tab.kind === 'normal' ? { label: bookmarks.findByUrl(url) ? 'Lesezeichen entfernen' : 'Als Lesezeichen merken', click: () => { bookmarks.toggle(url, tab.title); broadcastConfig(); scheduleState(); } } : null,
+    web && tab.kind === 'normal' ? { label: 'In privatem Tab öffnen', click: () => createTab(url, { kind: 'privat', user: true }) } : null,
     { label: 'In den Korb legen 🧺', enabled: tab.kind === 'normal', click: () => putInKorb(id) },
     SEP,
-    { label: 'Tab schließen', click: () => closeTab(id) },
-    { label: 'Andere Tabs schließen', enabled: order.length > 1, click: () => order.filter((x) => x !== id).forEach(closeTab) },
-    { label: 'Tabs rechts schließen', enabled: idx < order.length - 1, click: () => order.slice(idx + 1).forEach(closeTab) }
+    { label: 'Tab schließen', accelerator: 'CmdOrCtrl+W', click: () => closeTab(id) },
+    { label: 'Andere Tabs schließen', enabled: others(order).length > 0, click: () => others(order).forEach(closeTab) },
+    { label: 'Tabs rechts schließen', enabled: others(order.slice(idx + 1)).length > 0, click: () => others(order.slice(idx + 1)).forEach(closeTab) },
+    { label: 'Geschlossenen Tab öffnen', accelerator: 'CmdOrCtrl+Shift+T', enabled: closedTabs.length > 0, click: () => runAction('reopen') }
+  ]);
+}
+
+// Je nach Electron-Fassung antwortet die Zwischenablage sofort oder verspätet.
+function copyText(text) { Promise.resolve(clipboard.writeText(text)).catch(() => {}); }
+
+async function copyImage(img) {
+  if (typeof clipboard.writeImage === 'function') return clipboard.writeImage(img);
+  const { ClipboardItem } = require('electron');
+  return clipboard.write([new ClipboardItem({ 'image/png': new Blob([img.toPNG()], { type: 'image/png' }) })]);
+}
+
+// Bearbeiten-Einträge: überall gleich, wo man Text eingeben oder markieren kann.
+function editItems(wc, p) {
+  const f = p.editFlags || {};
+  const has = !!(p.selectionText && p.selectionText.trim());
+  return [
+    { label: 'Rückgängig', accelerator: 'CmdOrCtrl+Z', enabled: !!f.canUndo, click: () => wc.undo() },
+    { label: 'Wiederholen', accelerator: isMac ? 'Shift+Cmd+Z' : 'Ctrl+Y', enabled: !!f.canRedo, click: () => wc.redo() },
+    SEP,
+    { label: 'Ausschneiden', accelerator: 'CmdOrCtrl+X', enabled: !!f.canCut && has, click: () => wc.cut() },
+    { label: 'Kopieren', accelerator: 'CmdOrCtrl+C', enabled: !!f.canCopy && has, click: () => wc.copy() },
+    { label: 'Einfügen', accelerator: 'CmdOrCtrl+V', enabled: !!f.canPaste, click: () => wc.paste() },
+    { label: 'Ohne Formatierung einfügen', enabled: !!f.canPaste, click: () => wc.pasteAndMatchStyle() },
+    { label: 'Löschen', enabled: !!f.canDelete && has, click: () => wc.delete() },
+    SEP,
+    { label: 'Alles auswählen', accelerator: 'CmdOrCtrl+A', click: () => wc.selectAll() }
+  ];
+}
+
+// Rechtsklick in Kattis eigener Leiste (Adresse, Suche, VPN-Länder).
+async function showFieldMenu(wc, p, isBar) {
+  if (!p.isEditable) return;
+  const clip = String(await Promise.resolve(clipboard.readText()).catch(() => '') || '').trim();
+  const go = isBar && clip && clip.length < 2000 && !clip.includes('\n') ? clip : '';
+  const isUrl = go && /^https?:\/\//i.test(search.resolveInput(go, config.get().searchEngine) || '') && !/\s/.test(go) && go.includes('.');
+  popupMenu([
+    ...editItems(wc, p),
+    SEP,
+    go ? { label: isUrl ? 'Einfügen und öffnen' : 'Einfügen und suchen', click: () => loadInTab(active(), search.resolveInput(go, config.get().searchEngine)) } : null
   ]);
 }
 
@@ -1459,21 +1683,46 @@ function showContextMenu(wc, p, tab) {
   const kind = tab ? tab.kind : 'normal';
   const items = [];
   const short = (s, n = 28) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+  const selected = (p.selectionText || '').trim();
+  const open = (url, more = {}) => createTab(url, { afterId: openerId, kind, user: true, ...more });
+  const save = (url) => { dl.allow(url); wc.downloadURL(url); };
+  const pageUrl = tab ? currentUrl(tab) || '' : '';
+  const isWeb = /^https?:/i.test(pageUrl);
 
   if (p.linkURL && !p.linkURL.startsWith('javascript:')) {
+    const mail = /^mailto:/i.test(p.linkURL);
+    const link = mail ? decodeURIComponent(p.linkURL.slice(7).split('?')[0]) : p.linkURL;
+    const text = (p.linkText || '').trim();
     items.push(
-      { label: 'Link in neuem Tab öffnen', click: () => createTab(p.linkURL, { activate: false, afterId: openerId, kind, user: true }) },
-      kind === 'normal' ? { label: 'Link in privatem Tab öffnen', click: () => createTab(p.linkURL, { kind: 'privat', user: true }) } : null,
-      { label: 'Link-Adresse kopieren', click: () => clipboard.writeText(p.linkURL) },
+      mail ? null : { label: 'Link in neuem Tab öffnen', click: () => open(p.linkURL, { activate: false }) },
+      mail || kind !== 'normal' ? null : { label: 'Link in privatem Tab öffnen', click: () => createTab(p.linkURL, { kind: 'privat', user: true }) },
+      mail ? null : SEP,
+      { label: mail ? 'E-Mail-Adresse kopieren' : 'Link-Adresse kopieren', click: () => copyText(link) },
+      text ? { label: 'Link-Text kopieren', click: () => copyText(text) } : null,
+      /^https?:/i.test(p.linkURL) ? { label: 'Link-Ziel speichern', click: () => save(p.linkURL) } : null,
       SEP
     );
   }
   if (p.mediaType === 'image' && p.srcURL) {
+    const web = /^https?:/i.test(p.srcURL);
     items.push(
-      { label: 'Bild in neuem Tab öffnen', click: () => createTab(p.srcURL, { activate: false, afterId: openerId, kind, user: true }) },
-      { label: 'Bild speichern', click: () => wc.downloadURL(p.srcURL) },
       { label: 'Bild kopieren', click: () => wc.copyImageAt(p.x, p.y) },
-      { label: 'Bildadresse kopieren', click: () => clipboard.writeText(p.srcURL) },
+      { label: 'Bild speichern', click: () => save(p.srcURL) },
+      web ? { label: 'Bild in neuem Tab öffnen', click: () => open(p.srcURL, { activate: false }) } : null,
+      web ? { label: 'Bildadresse kopieren', click: () => copyText(p.srcURL) } : null,
+      web ? { label: 'Mit Google Lens suchen', click: () => open('https://lens.google.com/uploadbyurl?url=' + encodeURIComponent(p.srcURL)) } : null,
+      SEP
+    );
+  }
+  if (p.mediaType === 'video' || p.mediaType === 'audio') {
+    const media = (js) => runAt(wc, p, `const v = el && (el.closest('video,audio') || document.querySelector('video,audio')); if (v) { ${js} }`);
+    const m = p.mediaFlags || {};
+    items.push(
+      { label: m.isPaused ? 'Abspielen' : 'Pause', click: () => media('v.paused ? v.play() : v.pause();') },
+      { label: 'Wiederholen', type: 'checkbox', checked: !!m.isLooping, click: () => media('v.loop = !v.loop;') },
+      { label: 'Tempo', submenu: [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => ({ label: r === 1 ? 'Normal' : String(r).replace('.', ',') + '-fach', click: () => media(`v.playbackRate = ${r};`) })) },
+      p.mediaType === 'video' && tab ? { label: 'Bild im Bild', accelerator: 'Alt+P', click: () => pictureInPicture(tab) } : null,
+      /^https?:/i.test(p.srcURL || '') ? { label: 'Datei speichern', click: () => save(p.srcURL) } : null,
       SEP
     );
   }
@@ -1484,47 +1733,58 @@ function showContextMenu(wc, p, tab) {
       if (!suggestions.length) items.push({ label: 'Keine Vorschläge', enabled: false });
       items.push({ label: 'Zum Wörterbuch hinzufügen', click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, SEP);
     }
-    const f = p.editFlags || {};
+    items.push(...editItems(wc, p), SEP);
+  } else if (selected) {
+    items.push({ label: 'Kopieren', accelerator: 'CmdOrCtrl+C', click: () => wc.copy() });
+  }
+  if (selected) {
+    const text = selected.replace(/\s+/g, ' ');
+    const direct = /^https?:\/\/\S+$/i.test(text) || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(text);
     items.push(
-      { label: 'Rückgängig', enabled: !!f.canUndo, click: () => wc.undo() },
-      SEP,
-      { label: 'Ausschneiden', enabled: !!f.canCut, click: () => wc.cut() },
-      { label: 'Kopieren', enabled: !!f.canCopy, click: () => wc.copy() },
-      { label: 'Einfügen', enabled: !!f.canPaste, click: () => wc.paste() },
-      { label: 'Alles auswählen', click: () => wc.selectAll() },
-      SEP
-    );
-  } else if (p.selectionText && p.selectionText.trim()) {
-    const text = p.selectionText.trim().replace(/\s+/g, ' ');
-    items.push(
-      { label: 'Kopieren', click: () => wc.copy() },
-      {
-        label: `Mit Katti suchen: „${short(text)}“`,
-        click: () => createTab(search.resolveInput(text.slice(0, 300), config.get().searchEngine), { afterId: openerId, kind, user: true })
-      },
+      { label: `Suchen: „${short(text)}“`, click: () => open(search.searchUrl(config.get().searchEngine, text.slice(0, 300))) },
+      direct ? { label: `Öffnen: ${short(text)}`, click: () => open(search.resolveInput(text, config.get().searchEngine)) } : null,
+      { label: 'Mit Google Translate übersetzen', click: () => open(`https://translate.google.com/?sl=auto&tl=${encodeURIComponent(translateTarget())}&op=translate&text=${encodeURIComponent(selected.slice(0, 4000))}`) },
+      { label: 'Vorlesen', click: () => readAloud(wc, selected) },
       SEP
     );
   }
-  if (!p.linkURL && !p.isEditable && !(p.selectionText && p.selectionText.trim()) && p.mediaType === 'none') {
+  if (!p.linkURL && !p.isEditable && !selected && p.mediaType === 'none') {
     const h = alive({ wc }) ? wc.navigationHistory : null;
     items.push(
-      { label: 'Zurück', enabled: !!(h && h.canGoBack()), click: () => h && h.goBack() },
-      { label: 'Vorwärts', enabled: !!(h && h.canGoForward()), click: () => h && h.goForward() },
-      { label: 'Neu laden', click: () => wc.reload() },
+      { label: 'Zurück', accelerator: isMac ? 'Cmd+[' : 'Alt+Left', enabled: !!(h && h.canGoBack()), click: () => h && h.goBack() },
+      { label: 'Vorwärts', accelerator: isMac ? 'Cmd+]' : 'Alt+Right', enabled: !!(h && h.canGoForward()), click: () => h && h.goForward() },
+      { label: 'Neu laden', accelerator: 'CmdOrCtrl+R', click: () => wc.reload() },
       SEP
     );
-    if (tab && /^(https?|file):/i.test(currentUrl(tab) || '')) {
+    if (tab && /^(https?|file):/i.test(pageUrl)) {
       const tr = tab.translate;
       items.push(
         tr && tr.phase !== 'fehler' && tr.phase !== 'gleich'
           ? { label: 'Original anzeigen', click: () => startTranslate(tab) }
-          : { label: `Seite auf ${translate.name(translateTarget())} übersetzen`, click: () => startTranslate(tab) },
+          : { label: `Seite auf ${translate.name(translateTarget())} übersetzen`, accelerator: 'CmdOrCtrl+Shift+U', click: () => startTranslate(tab) },
+        SEP,
+        { label: 'Alles auswählen', accelerator: 'CmdOrCtrl+A', click: () => wc.selectAll() },
+        { label: 'Adresse der Seite kopieren', click: () => copyText(pageUrl) },
+        isWeb && kind === 'normal' ? { label: bookmarks.findByUrl(pageUrl) ? 'Lesezeichen entfernen' : 'Als Lesezeichen merken', accelerator: 'CmdOrCtrl+D', click: () => toggleStar() } : null,
+        SEP,
+        { label: 'Bildschirmfoto', submenu: [
+          { label: 'Sichtbaren Bereich kopieren', accelerator: 'CmdOrCtrl+Shift+S', click: () => screenshot(tab, 'kopieren') },
+          { label: 'Sichtbaren Bereich speichern', click: () => screenshot(tab, 'sichtbar') },
+          { label: 'Ganze Seite speichern', click: () => screenshot(tab, 'ganz') }
+        ] },
+        { label: 'Seite speichern', submenu: [
+          { label: 'Als PDF …', click: () => savePage(tab, 'pdf') },
+          { label: 'Als Webseite …', click: () => savePage(tab, 'html') }
+        ] },
+        { label: 'Drucken …', accelerator: 'CmdOrCtrl+P', click: () => wc.print() },
         SEP
       );
     }
   }
+  if (speaking.has(wc.id)) items.push({ label: 'Vorlesen stoppen', click: () => readAloud(wc, '') }, SEP);
   const extItems = extensions.contextMenuItems(wc, p);
   if (extItems.length) items.push(SEP, ...extItems, SEP);
+  if (isWeb && !p.linkURL && !p.isEditable && !selected && p.mediaType === 'none') items.push({ label: 'Quelltext anzeigen', click: () => showSource(tab) });
   items.push({
     label: 'Untersuchen',
     click: () => {
@@ -1535,40 +1795,292 @@ function showContextMenu(wc, p, tab) {
   popupMenu(items);
 }
 
+// Führt etwas am Element unter der Maus aus.
+function runAt(wc, p, code) {
+  const z = wc.getZoomFactor() || 1;
+  wc.executeJavaScript(`(() => { const el = document.elementFromPoint(${Math.round(p.x / z)}, ${Math.round(p.y / z)}); ${code} })()`, true).catch(() => {});
+}
+
+// ── Vorlesen: mit den Stimmen, die auf dem Rechner installiert sind ──
+const speaking = new Set();
+function readAloud(wc, text) {
+  const say = String(text || '').slice(0, 20000);
+  if (say) speaking.add(wc.id); else speaking.delete(wc.id);
+  // Läuft abgeschirmt von der Webseite. Nur Stimmen vom eigenen Rechner, damit der Text ihn nicht verlässt.
+  const code = `(async () => {
+    const s = window.speechSynthesis; s.cancel();
+    const text = ${JSON.stringify(say)}; if (!text) return 'aus';
+    let v = s.getVoices();
+    if (!v.length) { await new Promise((r) => { s.onvoiceschanged = r; setTimeout(r, 1500); }); v = s.getVoices(); }
+    v = v.filter((x) => x.localService);
+    if (!v.length) return 'keine';
+    const umlaut = (text.match(/[äöüß]|\\b(und|der|die|das|ist|nicht|ein|eine|mit)\\b/gi) || []).length;
+    const english = (text.match(/\\b(the|and|is|of|to|in|that|with)\\b/gi) || []).length;
+    const page = (document.documentElement.lang || '').slice(0, 2).toLowerCase();
+    const lang = umlaut || english ? (umlaut >= english ? 'de' : 'en') : page || 'de';
+    const voice = v.find((x) => x.lang.toLowerCase().startsWith(lang)) || v.find((x) => x.default) || v[0];
+    // In Sätze teilen, lange Texte brechen sonst ab.
+    const parts = text.match(/[^.!?\\n]+[.!?\\n]*/g) || [text];
+    for (const t of parts) { const u = new SpeechSynthesisUtterance(t); u.voice = voice; u.lang = voice.lang; s.speak(u); }
+    await new Promise((r) => { const i = setInterval(() => { if (!s.speaking && !s.pending) { clearInterval(i); r(); } }, 400); });
+    return 'fertig';
+  })()`;
+  wc.executeJavaScriptInIsolatedWorld(4242, [{ code }], true).then((r) => {
+    if (r !== 'aus') speaking.delete(wc.id);
+    if (r === 'keine') setBanner({ kind: 'info', level: 1, text: 'Auf diesem Rechner ist keine Vorlese-Stimme installiert. Unter Windows: Einstellungen → Zeit und Sprache → Spracheingabe → Stimmen hinzufügen.', actions: [{ id: 'ok', label: 'Okay' }] });
+  }).catch(() => speaking.delete(wc.id));
+}
+
+// ── Bildschirmfoto & Seite speichern ─────────────────────────
+const fileTitle = (tab) => String(tab.title || hostOf(currentUrl(tab)) || 'Seite').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Seite';
+
+function savedBanner(text, file) {
+  setBanner({ kind: 'info', level: 0, text, file, actions: [...(file ? [{ id: 'zeigen', label: 'Im Ordner zeigen', primary: true }] : []), { id: 'ok', label: 'Okay' }] });
+}
+
+async function screenshot(tab, mode) {
+  if (!alive(tab)) return;
+  try {
+    let png;
+    if (mode === 'ganz') {
+      png = await fullPagePng(tab.wc);
+    } else {
+      const img = await tab.wc.capturePage();
+      if (mode === 'kopieren') { await copyImage(img); savedBanner('Bildschirmfoto kopiert. Mit Strg+V kannst du es einfügen.'); return; }
+      png = img.toPNG();
+    }
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}`;
+    const file = dl.uniquePath(app.getPath('downloads'), `${fileTitle(tab)} ${stamp}.png`);
+    await fs.promises.writeFile(file, png);
+    savedBanner(`Bildschirmfoto gespeichert: ${path.basename(file)}`, file);
+  } catch (err) {
+    savedBanner('Das Bildschirmfoto hat nicht geklappt: ' + String((err && err.message) || err).slice(0, 120));
+  }
+}
+
+async function fullPagePng(wc) {
+  const had = wc.debugger.isAttached();
+  if (!had) wc.debugger.attach('1.3');
+  try {
+    const m = await wc.debugger.sendCommand('Page.getLayoutMetrics');
+    const size = m.cssContentSize || m.contentSize;
+    const clip = { x: 0, y: 0, width: Math.ceil(size.width), height: Math.min(16000, Math.ceil(size.height)), scale: 1 };
+    const r = await wc.debugger.sendCommand('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip });
+    return Buffer.from(r.data, 'base64');
+  } finally {
+    if (!had) wc.debugger.detach();
+  }
+}
+
+async function savePage(tab, type) {
+  if (!alive(tab)) return;
+  const ext = type === 'pdf' ? 'pdf' : 'html';
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Seite speichern', defaultPath: path.join(app.getPath('downloads'), `${fileTitle(tab)}.${ext}`),
+    filters: [type === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Webseite', extensions: ['html'] }]
+  });
+  if (r.canceled || !r.filePath || !alive(tab)) return;
+  try {
+    if (type === 'pdf') await fs.promises.writeFile(r.filePath, await tab.wc.printToPDF({ printBackground: true, pageSize: 'A4' }));
+    else await tab.wc.savePage(r.filePath, 'HTMLComplete');
+    savedBanner(`Gespeichert: ${path.basename(r.filePath)}`, r.filePath);
+  } catch (err) {
+    savedBanner('Speichern hat nicht geklappt: ' + String((err && err.message) || err).slice(0, 120));
+  }
+}
+
+function showSource(tab) {
+  if (tab) createTab('view-source:' + currentUrl(tab), { afterId: tab.id, kind: tab.kind, user: true });
+}
+
+// ── Schwebende Karte: Tab-Details und Vorschläge beim Tippen ──
+// Nimmt nie den Tastatur-Fokus, getippt wird weiter in der Leiste.
+const CARD_EDGE = 14;
+let card = null;
+let cardOpen = '';       // '' | 'tab' | 'vorschlag'
+let cardSeq = 0;
+let suggestions = [];
+let cardReady = null;
+
+function ensureCard() {
+  if (card) return cardReady;
+  card = new WebContentsView({
+    webPreferences: { preload: path.join(__dirname, 'preload-karte.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+  });
+  card.setBackgroundColor('#00000000');
+  card.setVisible(false);
+  win.contentView.addChildView(card);
+  card.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  card.webContents.on('will-navigate', (e) => e.preventDefault());
+  cardReady = card.webContents.loadURL('katti://ui/karte.html').catch(() => {});
+  return cardReady;
+}
+
+function placeCard(kind, x, y, width, height) {
+  const [w, h] = win.getContentSize();
+  const left = Math.max(4, Math.min(w - width - 4, Math.round(x)));
+  win.contentView.addChildView(card); // nach ganz oben
+  card.setBounds({ x: left - CARD_EDGE, y: Math.round(y) - CARD_EDGE, width: width + 2 * CARD_EDGE, height: Math.min(height, h - y - 4) + 2 * CARD_EDGE });
+  card.setVisible(true);
+  cardOpen = kind;
+}
+
+function hideCard(kind) {
+  if (kind && cardOpen !== kind && !(kind === 'tab' && !cardOpen)) return;
+  cardSeq += 1;
+  if (!card || !cardOpen) return;
+  cardOpen = '';
+  card.setVisible(false);
+}
+
+function memoryOf(wc) {
+  try {
+    const pid = wc.getOSProcessId();
+    const m = app.getAppMetrics().find((x) => x.pid === pid);
+    const kb = m && m.memory && (m.memory.privateBytes || m.memory.workingSetSize);
+    return kb ? Math.round(kb / 1024) : 0;
+  } catch { return 0; }
+}
+
+// Kleines Vorschaubild beim Verlassen eines Tabs. Bleibt nur im Arbeitsspeicher, nie von privaten oder Tor-Tabs.
+function takeThumb(tab) {
+  if (tab.kind !== 'normal' || tab.pendingUrl || !alive(tab) || !/^(https?|file):/i.test(currentUrl(tab) || '')) return;
+  const url = currentUrl(tab);
+  tab.wc.capturePage().then((img) => {
+    if (img.isEmpty()) return;
+    tab.thumb = { url, data: 'data:image/jpeg;base64,' + img.resize({ width: 560, quality: 'good' }).toJPEG(72).toString('base64') };
+  }).catch(() => {});
+}
+
+async function showTabCard(id, x) {
+  const tab = tabs.get(id);
+  if (!tab || cardOpen === 'vorschlag' || vpnPanelOpen || !win) return;
+  const mine = ++cardSeq;
+  await ensureCard();
+  const url = currentUrl(tab) || '';
+  const secret = tab.kind !== 'normal';
+  const katti = isKattiPageUrl(url);
+  if (mine !== cardSeq || !tabs.has(id)) return;
+  const facts = [];
+  if (tab.pinned) facts.push('Angeheftet');
+  if (tab.kind === 'privat') facts.push('Privat');
+  if (tab.kind === 'tor') facts.push('Über Tor');
+  if (alive(tab) && tab.wc.isAudioMuted()) facts.push('Stumm');
+  else if (tab.audible) facts.push('Spielt Ton');
+  if (tab.pendingUrl) facts.push('Noch nicht geladen');
+  else if (isSleeping(tab)) facts.push('Schläft');
+  const mb = !tab.pendingUrl && alive(tab) ? memoryOf(tab.wc) : 0;
+  if (mb) facts.push(`${mb} MB Speicher`);
+  if (tab.blocked) facts.push(`${tab.blocked} blockiert`);
+  const thumb = !secret && id !== activeId && tab.thumb && tab.thumb.url === url ? tab.thumb.data : '';
+  const height = 92 + (thumb ? 162 : 0);
+  card.webContents.send('karte:tab', {
+    title: tab.title || 'Neuer Tab', host: katti ? 'Katti-Seite' : hostOf(displayUrl(url)) || displayUrl(url).slice(0, 80),
+    facts, thumb, seen: id === activeId ? 0 : tab.lastActive || 0
+  });
+  placeCard('tab', x, TABSTRIP_HEIGHT + 4, 280, height);
+}
+
+function buildSuggestions(text) {
+  const t = text.trim();
+  if (!t) return [];
+  const out = [];
+  const seen = new Set();
+  const key = (u) => String(u).toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[#?].*$/, '').replace(/\/$/, '');
+  const add = (e) => { const k = key(e.url); if (!seen.has(k)) { seen.add(k); out.push(e); } };
+  const target = search.resolveInput(t, config.get().searchEngine) || '';
+  const hit = search.matchSearchUrl(target);
+  const engine = hit && search.CHIP_ENGINES.concat(search.publicEngines()).find((e) => e.id === hit.engineId);
+  const first = hit ? { art: 'suche', title: hit.query, sub: `Suchen${engine ? ' mit ' + engine.name : ''}`, url: target }
+    : { art: 'seite', title: target.replace(/^https?:\/\//, ''), sub: 'Öffnen', url: target };
+  const words = t.toLowerCase().split(/\s+/);
+  const match = (...parts) => { const hay = parts.join(' ').toLowerCase(); return words.every((w) => hay.includes(w)); };
+  for (const id of order) {
+    const tab = tabs.get(id);
+    if (!tab || id === activeId || tab.kind !== 'normal') continue;
+    const url = currentUrl(tab) || '';
+    if (/^https?:/i.test(url) && match(tab.title, url) && out.length < 2) add({ art: 'tab', title: tab.title || url, sub: 'Offener Tab · ' + hostOf(url), url, tabId: id });
+  }
+  for (const b of bookmarks.search(t).slice(0, 3)) add({ art: 'lesezeichen', title: b.title, sub: hostOf(b.url), url: b.url });
+  for (const h of history.suggest(t, 6)) add({ art: 'verlauf', title: h.title || hostOf(h.url), sub: h.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '').slice(0, 90), url: h.url });
+  return [first, ...out.filter((e) => key(e.url) !== key(first.url)).slice(0, 6)];
+}
+
+function showSuggestions(text, rect) {
+  const tab = active();
+  if (!rect || !tab || vpnPanelOpen) return hideCard('vorschlag');
+  // In privaten und Tor-Tabs verrät Katti keinen Verlauf.
+  suggestions = tab.kind === 'normal' ? buildSuggestions(text) : [];
+  sendUI('ui:suggestions', suggestions.length);
+  if (suggestions.length < 2) return hideCard('vorschlag');
+  const mine = ++cardSeq;
+  Promise.resolve(ensureCard()).then(() => {
+    if (mine !== cardSeq || !win) return;
+    card.webContents.send('karte:vorschlaege', suggestions.map(({ art, title, sub }) => ({ art, title, sub })));
+    placeCard('vorschlag', Number(rect.x) || 0, Number(rect.y) || uiHeight, Math.max(320, Math.min(900, Number(rect.width) || 500)), 12 + suggestions.length * 40);
+  });
+}
+
+function pickSuggestion(i, newTab) {
+  const s = suggestions[i];
+  hideCard('vorschlag');
+  if (!s) return;
+  if (s.tabId && tabs.has(s.tabId)) {
+    const from = active();
+    activateTab(s.tabId);
+    // Leerer Start-Tab wird nicht mehr gebraucht.
+    if (from && from.id !== s.tabId && (currentUrl(from) || '').startsWith(NEWTAB) && !from.pinned) closeTab(from.id);
+  } else if (newTab) createTab(s.url, { afterId: activeId, user: true });
+  else loadInTab(active(), s.url);
+}
+
+// Werbeblocker sofort an oder aus, ohne Neustart. Die offene Seite lädt neu, damit man es gleich sieht.
+async function setAdblock(on) {
+  config.set({ adblock: !!on });
+  scheduleState();
+  await adblock.setEnabled(!!on);
+  scheduleState();
+  broadcastConfig();
+  const t = active();
+  if (alive(t) && /^https?:/i.test(currentUrl(t) || '')) t.wc.reload();
+}
+
 function showAdblockMenu(x, y) {
   const st = adblock.status();
   const t = active();
+  const site = t ? siteOfTab(t) : '';
   const items = [];
   if (st.enabled) {
     const label = st.mode === 'ghostery' ? 'Werbeblocker ist an'
       : st.mode === 'einfach' ? 'Werbeblocker ist an (Basisliste)' : 'Werbeblocker startet …';
+    const here = site && siteSetting('adblockOffSites', site);
     items.push(
       { label, enabled: false },
-      { label: `Auf dieser Seite blockiert: ${t ? t.blocked : 0}`, enabled: false },
+      { label: here ? 'Auf dieser Seite macht er Pause' : `Auf dieser Seite blockiert: ${t ? t.blocked : 0}`, enabled: false },
       { label: `Seit dem Start blockiert: ${st.total}`, enabled: false },
       { label: `Pop-ups blockiert: ${t ? t.popupsBlocked || 0 : 0} hier, ${popupTotal} seit dem Start`, enabled: false },
       SEP,
-      ...(t && /^https?:/i.test(currentUrl(t) || '') ? (() => {
+      ...(site ? (() => {
         const p = popupState(t);
         return [
-          { label: `Strenger Pop-up-Schutz auf ${p.site}`, type: 'checkbox', checked: p.strict, click: () => toggleSiteSetting('strictSites', p.site, !p.strict) },
-          { label: `Pop-ups auf ${p.site} erlauben`, type: 'checkbox', checked: p.allowed, click: () => toggleSiteSetting('popupAllowSites', p.site, !p.allowed) },
+          { label: `Auf ${site} Werbung erlauben`, type: 'checkbox', checked: !!here, click: () => { toggleSiteSetting('adblockOffSites', site, !here); if (alive(t)) t.wc.reload(); } },
+          ...(p ? [
+            { label: `Strenger Pop-up-Schutz auf ${p.site}`, type: 'checkbox', checked: p.strict, click: () => toggleSiteSetting('strictSites', p.site, !p.strict) },
+            { label: `Pop-ups auf ${p.site} erlauben`, type: 'checkbox', checked: p.allowed, click: () => toggleSiteSetting('popupAllowSites', p.site, !p.allowed) }
+          ] : []),
           SEP
         ];
-      })() : []),
-      { label: 'YouTube-Spezialblocker', type: 'checkbox', checked: config.get().youtubeAdblock !== false, click: toggleYouTubeBlocker },
-      SEP,
-      { label: 'Werbeblocker ausschalten (Katti startet neu)', click: () => { config.set({ adblock: false }); restartApp(); } }
+      })() : [])
     );
   } else {
-    items.push(
-      { label: 'Werbeblocker ist aus', enabled: false },
-      SEP,
-      { label: 'YouTube-Spezialblocker', type: 'checkbox', checked: config.get().youtubeAdblock !== false, click: toggleYouTubeBlocker },
-      SEP,
-      { label: 'Werbeblocker einschalten (Katti startet neu)', click: () => { config.set({ adblock: true }); restartApp(); } }
-    );
+    items.push({ label: 'Werbeblocker ist aus', enabled: false }, SEP);
   }
+  items.push(
+    { label: 'YouTube-Spezialblocker', type: 'checkbox', checked: config.get().youtubeAdblock !== false, click: toggleYouTubeBlocker },
+    SEP,
+    { label: st.enabled ? 'Werbeblocker ausschalten' : 'Werbeblocker einschalten', click: () => { setAdblock(!st.enabled).catch(() => {}); } }
+  );
   popupMenu(items, x, y);
 }
 
@@ -1624,35 +2136,102 @@ async function initWidevine() {
 }
 
 // ── Downloads ────────────────────────────────────────────────
-function uniquePath(dir, name) {
-  const clean = String(name || 'download').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 180) || 'download';
-  const ext = path.extname(clean);
-  const base = clean.slice(0, clean.length - ext.length);
-  let candidate = path.join(dir, clean);
-  for (let i = 1; fs.existsSync(candidate) && i < 1000; i++) candidate = path.join(dir, `${base} (${i})${ext}`);
-  return candidate;
+// ── Downloads & Download-Stopp ───────────────────────────────
+function onDownload(_event, item, wc) {
+  const tab = tabByWc(wc);
+  dl.handle(item, { secret: !!tab && tab.kind !== 'normal', from: hostOf((tab && currentUrl(tab)) || item.getURL()) });
 }
 
-function onDownload(_event, item) {
-  const id = nextDownloadId++;
-  const file = uniquePath(app.getPath('downloads'), item.getFilename());
-  item.setSavePath(file);
-  const info = { id, name: path.basename(file), state: 'progressing', received: 0, total: item.getTotalBytes() };
-  downloads.set(id, { item, file, info });
-  sendUI('ui:download', { ...info });
-  let last = 0;
-  item.on('updated', (_e, st) => {
-    info.state = st === 'interrupted' ? 'interrupted' : 'progressing';
-    info.received = item.getReceivedBytes();
-    info.total = item.getTotalBytes();
-    const now = Date.now();
-    if (now - last > 250) { last = now; sendUI('ui:download', { ...info }); }
+function reloadDownload(url) {
+  const t = active();
+  (alive(t) ? t.wc : win.webContents).downloadURL(url);
+}
+
+function initDownloads() {
+  dl.init({
+    chip: (e) => sendUI('ui:download', { id: e.id, name: e.name, state: e.state, received: e.received, total: e.total }),
+    change: () => { scheduleState(); sendDownloads(); },
+    held: () => { ton('miau-3'); showHeldBanner(); },
+    done: (e) => offerVpnFile(e.file)
   });
-  item.once('done', (_e, st) => {
-    info.state = st;
-    info.received = item.getReceivedBytes();
-    sendUI('ui:download', { ...info });
+}
+
+let dlTimer = null;
+function sendDownloads() {
+  if (dlTimer) return;
+  dlTimer = setTimeout(() => {
+    dlTimer = null;
+    for (const t of tabs.values()) if (alive(t) && (t.wc.getURL() || '').startsWith(DOWNLOADS_PAGE)) t.wc.send('page:downloads', dl.list());
+  }, 120);
+}
+
+function fmtBytes(n) {
+  if (!n) return '';
+  if (n >= 1e9) return (n / 1e9).toFixed(1).replace('.', ',') + ' GB';
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.', ',') + ' MB';
+  return Math.max(1, Math.round(n / 1e3)) + ' KB';
+}
+
+function showHeldBanner() {
+  const list = dl.held();
+  const e = list[list.length - 1]; // die älteste zuerst
+  if (!e) { if (banner && banner.kind === 'dlstopp') setBanner(null); return; }
+  const more = list.length > 1 ? ` (und ${list.length - 1} weitere)` : '';
+  setBanner({
+    kind: 'dlstopp', dl: e.id, level: e.risky ? 3 : 1,
+    text: `Download gestoppt: „${e.name}“${e.total ? ', ' + fmtBytes(e.total) : ''}${e.from ? ' von ' + e.from : ''}${more}.${e.risky ? ' Achtung, das ist ein Programm. Nur laden, wenn du der Seite vertraust.' : ''}`,
+    actions: [{ id: 'dlladen', label: 'Laden', primary: !e.risky }, { id: 'dlweg', label: 'Verwerfen', primary: e.risky }]
   });
+}
+
+function toggleDownloadStop(on) {
+  config.set({ downloadStop: typeof on === 'boolean' ? on : config.get().downloadStop !== true });
+  scheduleState();
+  broadcastConfig();
+}
+
+function showDownloadMenu(x, y) {
+  const st = dl.status();
+  const last = dl.list().slice(0, 5);
+  popupMenu([
+    { label: st.stop ? 'Download-Stopp ist an: Katti fragt vor jeder Datei' : 'Download-Stopp ist aus: Dateien laden sofort', enabled: false },
+    { label: st.stop ? 'Ausschalten' : 'Einschalten', click: () => toggleDownloadStop() },
+    SEP,
+    ...last.map((e) => ({
+      label: `${{ held: '✋ ', completed: '✓ ', progressing: '↓ ', paused: '⏸ ' }[e.state] || '✕ '}${e.name.length > 44 ? e.name.slice(0, 43) + '…' : e.name}`,
+      click: () => (e.state === 'completed' ? dl.act(e.id, 'zeigen') : openKattiPage(DOWNLOADS_PAGE))
+    })),
+    SEP,
+    { label: 'Alle Downloads', accelerator: isMac ? 'Alt+Cmd+L' : 'Ctrl+J', click: () => runAction('downloads') },
+    { label: 'Downloads-Ordner öffnen', click: () => shell.openPath(app.getPath('downloads')) }
+  ], x, y);
+}
+
+// ── Kattis Stimme: leise Töne bei wenigen Klicks ─────────────
+let lastTon = 0;
+function ton(name, force) {
+  const t = config.get().toene || {};
+  if (!force) {
+    if (!t.an || htmlFullscreen || Date.now() - lastTon < 4000) return;
+    // Läuft gerade Musik oder ein Video, hält Katti sich zurück.
+    for (const x of tabs.values()) if (alive(x) && x.audible && !x.wc.isAudioMuted()) return;
+  }
+  lastTon = Date.now();
+  sendUI('ui:ton', { name, laut: Math.max(0, Math.min(100, Number(t.laut) || 0)) / 100 });
+}
+const miau = () => 'miau-' + (1 + Math.floor(Math.random() * 3));
+
+function showMascotMenu(x, y) {
+  const t = config.get().toene || {};
+  popupMenu([
+    { label: 'Aufräumrunde starten', click: () => runAction('round') },
+    { label: 'Korb öffnen', click: () => runAction('korb') },
+    SEP,
+    { label: 'Miau!', click: () => ton(miau(), true) },
+    { label: 'Schnurren', click: () => ton('schnurren-lang', true) },
+    { label: 'Leise Töne bei Klicks', type: 'checkbox', checked: !!t.an, click: () => { config.set({ toene: { ...t, an: !t.an } }); broadcastConfig(); } },
+    { label: 'Lautstärke …', click: () => openKattiPage(SETTINGS + '#toene') }
+  ], x, y);
 }
 
 // ── Zustand an die Leiste schicken ───────────────────────────
@@ -1757,7 +2336,8 @@ function buildState() {
         audible: !!tab.audible,
         muted: alive(tab) ? tab.wc.isAudioMuted() : false,
         tabKind: tab.kind,
-        sleeping: isSleeping(tab)
+        sleeping: isSleeping(tab),
+        pinned: !!tab.pinned
       };
     }),
     activeId,
@@ -1787,7 +2367,8 @@ function buildState() {
     proxyActive: network.proxyActive(),
     extensions: extensions.status().apis,
     sidebarOpen,
-    adblock: adblock.status(),
+    adblock: { ...adblock.status(), here: !(t && siteSetting('adblockOffSites', siteOfTab(t))) },
+    downloads: dl.status(),
     vpn: (() => { const v = vpn.status(); delete v.log; return v; })(),
     update: updater.status(),
     engines: search.CHIP_ENGINES.map((e) => ({ id: e.id, name: e.name })),
@@ -1815,7 +2396,7 @@ function saveSessionNow() {
     if (url.startsWith('katti://fehler')) url = errorTarget(url) || NEWTAB;
     if (!isRestorable(url)) continue;
     if (id === activeId) activeIndex = list.length;
-    list.push({ url, title: String(t.title || '').slice(0, 120), lastActive: t.lastActive || Date.now() });
+    list.push({ url, title: String(t.title || '').slice(0, 120), lastActive: t.lastActive || Date.now(), ...(t.pinned ? { pinned: true } : {}) });
   }
   config.set({ session: { tabs: list, active: activeIndex } });
 }
@@ -1842,7 +2423,7 @@ function restoreTabs() {
   const cfg = config.get();
   const saved = cfg.restoreSession && cfg.session && Array.isArray(cfg.session.tabs) ? cfg.session.tabs : [];
   const list = saved.filter((t) => t && typeof t.url === 'string' && isRestorable(t.url)).slice(0, 60);
-  for (const t of list) createTab(t.url, { activate: false, lazy: true, title: t.title, lastActive: Number(t.lastActive) || Date.now() });
+  for (const t of list) createTab(t.url, { activate: false, lazy: true, title: t.title, lastActive: Number(t.lastActive) || Date.now(), pinned: !!t.pinned });
   if (order.length) {
     const want = Math.min(Math.max(0, Number(cfg.session.active) || 0), order.length - 1);
     activateTab(order[want]);
@@ -1883,6 +2464,11 @@ function sanitizePatch(patch) {
   if (typeof patch.name === 'string') out.name = patch.name.trim().slice(0, 40);
   if (typeof patch.searchEngine === 'string' && search.isEngine(patch.searchEngine)) out.searchEngine = patch.searchEngine;
   if (typeof patch.adblock === 'boolean') out.adblock = patch.adblock;
+  if (typeof patch.downloadStop === 'boolean') out.downloadStop = patch.downloadStop;
+  if (patch.toene && typeof patch.toene === 'object') {
+    const t = config.get().toene || {};
+    out.toene = { an: typeof patch.toene.an === 'boolean' ? patch.toene.an : t.an !== false, laut: Number.isFinite(patch.toene.laut) ? Math.max(5, Math.min(100, Math.round(patch.toene.laut))) : t.laut || 60 };
+  }
   if (typeof patch.youtubeAdblock === 'boolean') out.youtubeAdblock = patch.youtubeAdblock;
   if (Number.isFinite(patch.tabBudget)) out.tabBudget = Math.max(3, Math.min(50, Math.round(patch.tabBudget)));
   if ([0, 24, 48, 72, 168].includes(patch.autoKorbHours)) out.autoKorbHours = patch.autoKorbHours;
@@ -1936,7 +2522,10 @@ function pageConfig() {
     permissions: c.permissions,
     engines: search.publicEngines(),
     adblockStatus: adblock.status(),
-    needsRestart: c.adblock !== adblock.status().enabled || (c.adblock && (c.cookieBanner !== false) !== startCookieBanner),
+    needsRestart: c.adblock && (c.cookieBanner !== false) !== startCookieBanner,
+    toene: c.toene,
+    downloadStop: c.downloadStop === true,
+    adblockOffSites: c.adblockOffSites || [],
     update: updater.status(),
     widevine: { ...widevine },
     tabBudget: budget(),
@@ -2004,7 +2593,22 @@ function registerIpc() {
   onUI('ui:toggle-sidebar', () => toggleSidebar());
   onUI('ui:adblock-menu', (x, y) => showAdblockMenu(x, y));
   onUI('ui:popup-menu', (x, y) => showPopupMenu(x, y));
-  onUI('ui:vpn-menu', (x, y) => showVpnMenu(x, y));
+  onUI('ui:vpn-toggle', (x) => toggleVpn(x));
+  onUI('ui:vpn-panel', (x) => openVpnPanel(x));
+
+  // Länder-Auswahl unter dem VPN-Knopf
+  const onPanel = (channel, handler) => ipcMain.handle(channel, (e, ...args) =>
+    (vpnPanel && e.sender === vpnPanel.webContents ? handler(...args) : null));
+  onPanel('vpn:laden', () => ({ ...vpnPanelData(), neu: true, hinweis: vpnPanelHint }));
+  onPanel('vpn:verbinden', (id) => vpnConnect(String(id)));
+  onPanel('vpn:tor-ok', () => { vpn.acceptTor(); return true; });
+  onPanel('vpn:schalter', async (on) => {
+    try { await vpn.setEnabled(!!on); onVpnChange(); return { ok: true }; } catch (err) { return { ok: false, error: String((err && err.message) || err) }; }
+  });
+  onPanel('vpn:dateien', () => pickVpnFiles());
+  onPanel('vpn:neu-laden', () => { const t = active(); if (alive(t)) t.wc.reload(); closeVpnPanel(true); return true; });
+  onPanel('vpn:einstellungen', () => { closeVpnPanel(false); openKattiPage(SETTINGS + '#vpn'); return true; });
+  onPanel('vpn:zu', () => { closeVpnPanel(true); return true; });
   onUI('ui:star', () => toggleStar());
   onUI('ui:menu', (x, y) => showAppMenu(x, y));
   onUI('ui:zoom-reset', () => zoom(active(), 0));
@@ -2036,11 +2640,23 @@ function registerIpc() {
   ]));
   ipcMain.handle('ui:complete', (e, text) => (fromUI(e) && active() && active().kind === 'normal' ? history.complete(String(text || '')) : null));
   onUI('ui:open-download', (id) => {
-    const d = downloads.get(id);
-    if (!d) return;
-    if (d.info.state === 'completed') shell.showItemInFolder(d.file);
-    else if (d.info.state === 'progressing') d.item.cancel();
+    const e = dl.get(id);
+    if (!e) return;
+    if (e.state === 'completed') dl.act(id, 'zeigen');
+    else openKattiPage(DOWNLOADS_PAGE);
   });
+  onUI('ui:dl-stop', () => toggleDownloadStop());
+  onUI('ui:dl-menu', (x, y) => showDownloadMenu(x, y));
+  onUI('ui:adblock-toggle', () => { setAdblock(!config.get().adblock).catch(() => {}); });
+  onUI('ui:mascot-menu', (x, y) => showMascotMenu(x, y));
+  onUI('ui:mascot', () => { ton(tabcare.mood(normalTabs().length, budget()).level === 0 ? 'schnurren' : miau()); });
+  onUI('ui:tab-order', (id, index) => reorderTab(id, index));
+  onUI('ui:tab-hover', (id, x) => { if (id) showTabCard(id, x).catch(() => {}); else hideCard('tab'); });
+  onUI('ui:suggest', (text, rect) => showSuggestions(String(text || ''), rect));
+  onUI('ui:suggest-mark', (i) => { if (cardOpen === 'vorschlag') card.webContents.send('karte:markiert', i); });
+  onUI('ui:suggest-pick', (i, newTab) => pickSuggestion(i, newTab));
+  onUI('ui:suggest-hide', () => hideCard('vorschlag'));
+  ipcMain.on('karte:waehle', (e, i) => { if (card && e.sender === card.webContents) pickSuggestion(Number(i), false); });
 
   // YouTube-Blocker (aus dem Tab-Vorlader)
   ipcMain.on('yt:enabled', (e) => { e.returnValue = config.get().youtubeAdblock !== false; });
@@ -2273,12 +2889,19 @@ function registerIpc() {
     try { return { ok: true, ...(await network.ipInfo(['tor', 'privat'].includes(kind) ? kind : 'normal')) }; }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
   });
+  onPage('page:ton', async (tab, name) => { if (['miau', 'schnurren'].includes(name)) ton(name === 'miau' ? miau() : 'schnurren-lang', true); return true; });
+  onPage('page:adblock-site', async (tab, site) => { toggleSiteSetting('adblockOffSites', String(site), false); return pageConfig(); });
+  onPage('page:dl-list', async () => dl.list());
+  onPage('page:dl-act', async (tab, id, action) => { const r = dl.act(id, String(action), reloadDownload); showHeldBanner(); return { ok: r, list: dl.list() }; });
+  onPage('page:dl-clear', async () => { dl.clear(); return dl.list(); });
+  onPage('page:dl-folder', async () => { shell.openPath(app.getPath('downloads')); return true; });
   onPage('page:tor-start', () => network.startTor().then(() => network.torState()));
   onPage('page:tor-state', () => network.torState());
   onPage('page:tor-tab', () => { createTab(NEWTAB, { kind: 'tor', user: true }); return true; });
   ipcMain.handle('page:set-config', (e, patch) => {
     if (!pageTab(e)) return null;
     const clean = sanitizePatch(patch);
+    if (typeof clean.adblock === 'boolean' && clean.adblock !== config.get().adblock) { setAdblock(clean.adblock).catch(() => {}); }
     const before = config.get().sidebarUrl;
     const ytBefore = config.get().youtubeAdblock !== false;
     config.set(clean);
@@ -2330,6 +2953,18 @@ function selftestApi() {
     startTranslate,
     popups,
     vpn,
+    vpnPanel: () => (vpnPanelOpen ? vpnPanel.webContents : null),
+    card: () => (cardOpen ? card.webContents : null),
+    dl, setAdblock, toggleDownloadStop, pinTab, reorderTab, screenshot, showSource, showTabCard, buildSuggestions,
+    order: () => order.slice(),
+    speaking: () => speaking.size,
+    banner: () => banner,
+    menu: (wc, params, tab) => { const real = popupMenu; let got = null; popupMenu = (i) => { got = compact(i); }; try { showContextMenu(wc, params, tab); } finally { popupMenu = real; } return got; },
+    tabMenu: (id) => { const real = popupMenu; let got = null; popupMenu = (i) => { got = compact(i); }; try { showTabMenu(id); } finally { popupMenu = real; } return got; },
+    openVpnPanel,
+    toggleVpn,
+    offerVpnFile,
+    bannerAction,
     shield,
     bookmarks,
     adblock,
@@ -2363,6 +2998,8 @@ async function start() {
   registerIpc();
   network.setProxyOverride(() => vpn.rules());
   adblock.setPreHook(requestGuard);
+  adblock.setPausedFor((wcId) => { const t = tabByWcId(wcId); return !!t && siteSetting('adblockOffSites', siteOfTab(t)); });
+  initDownloads();
   shield.init().catch(() => {});
   watchVideoRequests(ses);
   const netReady = network.init({
@@ -2372,6 +3009,7 @@ async function start() {
 
   createWindow();
   if (config.get().sidebarOpen) { sidebarOpen = true; createSidebar(); }
+  ensureCard(); // gleich beim Start: Das erste Laden einer Ansicht zieht sonst mitten im Tippen den Fokus weg
 
   // Werbeblocker kurz abwarten, damit schon die ersten Seiten sauber laden.
   const blockerReady = adblock.init(ses, config.get().adblock, (wcId) => {
@@ -2404,6 +3042,8 @@ async function start() {
     decrypt: network.decrypt,
     applyProxy: () => network.applyProxy(),
     ipInfo: () => network.ipInfo('normal'),
+    torIp: () => network.torIp(),
+    geoFile: () => network.geoFile(),
     onChange: onVpnChange
   });
   if (vpn.status().enabled) await Promise.race([vpnReady, new Promise((r) => setTimeout(r, 12000))]);
@@ -2472,6 +3112,8 @@ if (!app.requestSingleInstanceLock()) {
     bookmarks.saveNow();
     tabcare.saveNow();
     network.stopTor();
+    vpn.shutdown();
+    dl.saveNow();
   });
 
   app.on('window-all-closed', () => app.quit());

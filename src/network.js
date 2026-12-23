@@ -292,6 +292,25 @@ async function ipInfo(kind) {
   }
 }
 
+// Adresse beim Weg durch Tor. check.torproject.org sperrt Tor-Ausgänge nie aus.
+async function torIp() {
+  let last = null;
+  for (const [url, key] of [['https://check.torproject.org/api/ip', 'IP'], ['https://api.ipify.org?format=json', 'ip']]) {
+    try {
+      const res = await session.defaultSession.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      const ip = res.ok && (await res.json())[key];
+      if (ip) return String(ip);
+    } catch (err) { last = err; }
+  }
+  throw last || new Error('Keine Antwort');
+}
+
+// Länderliste zu IP-Adressen, liegt Tor bei.
+function geoFile() {
+  const found = torBinary();
+  return found ? path.join(found.base, 'data', 'geoip') : '';
+}
+
 function init(hooks) {
   setupSession = hooks.setupSession || setupSession;
   onChange = hooks.onChange || onChange;
@@ -316,5 +335,5 @@ function status() {
 
 module.exports = {
   init, status, applyProxy, applyDns, testDoh, cleanDohUrl, DNS_PROVIDERS, proxyActive, privateSession, torSession,
-  startTor, stopTor, torAvailable, ipInfo, encrypt, decrypt, setProxyOverride, torState: () => ({ ...tor })
+  startTor, stopTor, torAvailable, torBinary, torIp, geoFile, ipInfo, encrypt, decrypt, setProxyOverride, torState: () => ({ ...tor })
 };

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' katti:; img-src 'self' katti: data:; style-src 'self' katti:; script-src 'self' katti:">
+  <title>Katti</title>
+  <link rel="stylesheet" href="karte.css">
+</head>
+<body>
+  <div id="tab" class="karte" hidden>
+    <b id="title"></b>
+    <span id="host"></span>
+    <span id="facts"></span>
+    <img id="thumb" alt="" hidden>
+  </div>
+  <div id="list" class="karte" role="listbox" aria-label="Vorschläge" hidden></div>
+  <script src="karte.js"></script>
+</body>
+</html>

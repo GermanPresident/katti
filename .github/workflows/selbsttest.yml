@@ -171,6 +171,28 @@ jobs:
           grep -q "SELBSTTEST BEENDET" selbsttest-7.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
 
+      - name: Selbsttest – VPN-Länder ohne Konto (echtes Tor-Netz)
+        if: always()
+        run: |
+          set +e
+          timeout -k 20 11m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --laender 2>&1 | tee selbsttest-9.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-9.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-9.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Selbsttest – Knöpfe, Download-Stopp, Tabs, Rechtsklick, Töne
+        if: always()
+        run: |
+          set +e
+          timeout -k 20 11m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --komfort 2>&1 | tee selbsttest-10.log
+          code=${PIPESTATUS[0]}
+          echo "Electron-Exitcode: $code"
+          grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-10.log || exit 1
+          grep -q "SELBSTTEST BEENDET" selbsttest-10.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
+          [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
       - name: Selbsttest – Sicherheit, Lesezeichen, Bild im Bild
         if: always()
         run: |

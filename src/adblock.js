@@ -33,7 +33,16 @@ let withCookieLists = true;
 // Eigene Zwischenspeicher-Datei je Listen-Auswahl (sonst würde die alte Auswahl weiterbenutzt).
 const cacheFile = () => path.join(app.getPath('userData'), withCookieLists ? 'werbeblocker-voll.bin' : 'werbeblocker-cache.bin');
 let blocker = null;
+let mainSes = null;
 const attached = new Set();
+
+// An oder aus, auch nur für einzelne Seiten – beides ohne Neustart.
+let pausedFor = () => false;
+function setPausedFor(fn) { pausedFor = typeof fn === 'function' ? fn : () => false; }
+function off(webContentsId) {
+  if (!state.enabled) return true;
+  try { return !!pausedFor(webContentsId); } catch { return false; }
+}
 
 // Diese Anfragen blockiert Katti nie: die eigentlichen Videodaten von YouTube und die
 // Player-Schnittstelle. Werden sie gesperrt, bleibt der Player schwarz und lädt endlos
@@ -59,7 +68,7 @@ function pre(details) {
 function guardedBeforeRequest(details, callback) {
   const p = pre(details);
   if (p) return callback(p);
-  if (neverBlock(details.url)) return callback({});
+  if (off(details.webContentsId) || neverBlock(details.url)) return callback({});
   return blocker.onBeforeRequest(details, callback);
 }
 
@@ -78,7 +87,7 @@ function enableBasic(ses) {
   ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
     const p = pre(details);
     if (p) return callback(p);
-    if (details.resourceType === 'mainFrame') return callback({});
+    if (details.resourceType === 'mainFrame' || off(details.webContentsId)) return callback({});
     let blocked = false;
     try { blocked = hostBlocked(new URL(details.url).hostname); } catch { /* ungültige Adresse */ }
     if (blocked) count(details.webContentsId);
@@ -125,6 +134,11 @@ async function loadGhostery(ses) {
   } else {
     blocker = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchFn, caching);
   }
+  // Ausgeschaltet oder auf dieser Seite pausiert: auch nichts ausblenden.
+  const inject = blocker.onInjectCosmeticFilters;
+  blocker.onInjectCosmeticFilters = async (event, ...rest) => (off(event.sender && event.sender.id) ? undefined : inject(event, ...rest));
+  const headers = blocker.onHeadersReceived;
+  blocker.onHeadersReceived = (details, callback) => (off(details.webContentsId) ? callback({}) : headers(details, callback));
   blocker.enableBlockingInSession(ses);
   if (typeof blocker.onBeforeRequest === 'function') {
     ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, guardedBeforeRequest);
@@ -139,6 +153,7 @@ async function loadGhostery(ses) {
 async function init(ses, enabled, blockedCallback, options = {}) {
   onBlocked = blockedCallback || onBlocked;
   withCookieLists = options.cookieBanner !== false;
+  mainSes = ses;
   state.enabled = !!enabled;
   if (!state.enabled) {
     state.mode = 'aus';
@@ -146,6 +161,10 @@ async function init(ses, enabled, blockedCallback, options = {}) {
     ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, preOnly);
     return state;
   }
+  return loadAll(ses);
+}
+
+async function loadAll(ses) {
   try {
     try {
       await loadGhostery(ses);
@@ -164,6 +183,20 @@ async function init(ses, enabled, blockedCallback, options = {}) {
   for (const extra of pendingSessions) attach(extra);
   pendingSessions.clear();
   return state;
+}
+
+// Ein- und ausschalten, während Katti läuft.
+let loading = null;
+async function setEnabled(on) {
+  state.enabled = !!on;
+  if (!on || blocker || state.mode === 'einfach' || !mainSes) return state;
+  if (!loading) {
+    state.ready = false;
+    const others = [...attached].filter((s) => s !== mainSes);
+    for (const s of others) { attached.delete(s); pendingSessions.add(s); }
+    loading = loadAll(mainSes).finally(() => { loading = null; });
+  }
+  return loading;
 }
 
 // Weitere Sitzungen (private Tabs, Tor-Tabs) mitschützen.
@@ -195,4 +228,4 @@ function status() {
   return { enabled: state.enabled, ready: state.ready, mode: state.mode, total: state.total };
 }
 
-module.exports = { init, status, hostBlocked, count, attach, neverBlock, setPreHook };
+module.exports = { init, setEnabled, setPausedFor, status, hostBlocked, count, attach, neverBlock, setPreHook };

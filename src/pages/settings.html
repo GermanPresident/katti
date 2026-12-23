@@ -19,7 +19,7 @@
     </header>
 
     <div id="restartbanner" class="banner" hidden>
-      <span>Damit die Änderung am Werbeblocker greift, muss Katti einmal neu starten. Deine Tabs bleiben offen.</span>
+      <span>Damit die Änderung bei den Cookie-Bannern greift, muss Katti einmal neu starten. Deine Tabs bleiben offen.</span>
       <button id="restart" class="btn primary small">Jetzt neu starten</button>
     </div>
 
@@ -57,11 +57,19 @@
         <span class="label">Cookie-Banner ausblenden <small>Blendet „Wir verwenden Cookies“-Fenster aus, wo es geht (gilt nach einem Neustart).</small></span>
         <label class="switch"><input id="cookiebanner" type="checkbox"><span></span></label>
       </div>
-      <p class="text small">Nutzt dieselben Filterlisten wie uBlock Origin, dazu EasyList und EasyPrivacy, über den Ghostery-Adblocker. Falls eine Seite nicht richtig funktioniert, kannst du den Blocker über das Schild-Symbol kurz ausschalten.</p>
+      <p class="text small">Nutzt dieselben Filterlisten wie uBlock Origin, dazu EasyList und EasyPrivacy, über den Ghostery-Adblocker. Ein Klick auf das Katzen-Schild in der Leiste schaltet den Blocker sofort aus und wieder ein. Über den Pfeil daneben kannst du ihn nur für eine einzelne Seite abschalten.</p>
+      <div id="adoffsites" hidden>
+        <h3>Seiten mit erlaubter Werbung</h3>
+        <div id="adofflist" class="actions"></div>
+      </div>
     </section>
 
     <section class="card" id="sicherheit">
       <h2>Sicherheit</h2>
+      <div class="line">
+        <span class="label">Download-Stopp <small>Katti hält jede Datei an, die eine Seite laden will, und fragt dich erst. Schneller geht es mit der Pfote in der Leiste.</small></span>
+        <label class="switch"><input id="dlstop" type="checkbox"><span></span></label>
+      </div>
       <div class="line">
         <span class="label">Nur verschlüsselte Verbindungen (HTTPS) <small>Unverschlüsselte Adressen stellt Katti automatisch auf https um. Bietet eine Seite das nicht an, fragt Katti nach.</small></span>
         <label class="switch"><input id="httpsonly" type="checkbox"><span></span></label>
@@ -84,16 +92,17 @@
     <section class="card" id="vpn">
       <h2>Katti-VPN 🔒</h2>
       <p class="text small">Ein echter WireGuard-Tunnel nur für Katti. Webseiten sehen dann die Adresse des VPN-Servers statt deiner, und dein WLAN oder Internetanbieter sieht nicht mehr, was du aufrufst. <b>Not-Aus:</b> Fällt der Tunnel aus, lässt Katti nichts mehr ins Internet – es geht nie heimlich ohne VPN weiter.</p>
+      <p class="text small"><b>Am schnellsten geht es oben in der Leiste:</b> Links auf dem VPN-Knopf schaltest du ein und aus, rechts auf der Flagge wählst du das Land (oder <kbd>Alt</kbd>+<kbd>V</kbd>). Länder ohne Konto laufen über das Tor-Netz und sind langsamer. Für volles Tempo füg hier VPN-Dateien hinzu, am besten eine pro Land.</p>
       <div class="line">
         <span class="label">VPN <small id="vpnstate">Noch nicht eingerichtet.</small></span>
         <label class="switch"><input id="vpnon" type="checkbox"><span></span></label>
       </div>
       <div id="vpnprofiles"></div>
       <div class="proxybox" id="vpnadd">
-        <p class="text small" style="margin-top:0"><b>VPN-Verbindung hinzufügen:</b> Zieh eine WireGuard-Datei (<code>.conf</code>) hierher oder wähl sie aus.</p>
+        <p class="text small" style="margin-top:0"><b>Schnelle Länder hinzufügen:</b> Zieh WireGuard-Dateien (<code>.conf</code>) hierher oder wähl sie aus, gern mehrere auf einmal. Das Land erkennt Katti selbst.</p>
         <div class="vpnactions">
-          <label class="btn primary small" for="vpnfile">WireGuard-Datei wählen</label>
-          <input id="vpnfile" type="file" accept=".conf,text/plain" hidden>
+          <label class="btn primary small" for="vpnfile">WireGuard-Dateien wählen</label>
+          <input id="vpnfile" type="file" accept=".conf,text/plain" multiple hidden>
           <button id="vpnpastebtn" class="btn small">Text einfügen</button>
         </div>
         <div id="vpnpastebox" hidden>
@@ -107,7 +116,7 @@
             <li>Leg ein kostenloses Konto an: <a href="https://account.protonvpn.com/signup?plan=free" target="_blank">Proton VPN Free</a> (Schweizer Anbieter, unbegrenztes Datenvolumen, speichert keine Verlaufsdaten).</li>
             <li>Geh auf <a href="https://account.protonvpn.com/downloads" target="_blank">account.protonvpn.com → Downloads</a> und scroll zu <b>WireGuard-Konfiguration</b>.</li>
             <li>Gib einen Namen ein (z. B. „Katti“), wähl als Plattform <b>Router</b>, dann einen kostenlosen Server und klick auf <b>Erstellen</b> und <b>Herunterladen</b>.</li>
-            <li>Zieh die heruntergeladene <code>.conf</code>-Datei hier hinein – fertig. Für mehrere Länder einfach mehrere Dateien hinzufügen.</li>
+            <li>Lädst du die Datei in Katti herunter, fragt Katti oben gleich, ob sie zu deinen VPN-Ländern soll. Klick auf <b>Hinzufügen</b> – fertig. Für weitere Länder erstellst du bei Proton einfach weitere Dateien.</li>
           </ol>
           <p class="text small">Andere Anbieter mit WireGuard-Dateien gehen genauso, z. B. Mullvad, IVPN, Surfshark, Windscribe oder ein eigener Server.</p>
         </details>
@@ -132,7 +141,7 @@
 
     <section class="card" id="uebersetzen">
       <h2>Übersetzen</h2>
-      <p class="text small">Der Knopf <b>文A</b> in der Adressleiste übersetzt die ganze Seite. Das passiert auf deinem Rechner mit derselben Technik wie in Firefox – der Seitentext wird an niemanden geschickt. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) von Mozilla.</p>
+      <p class="text small">Der Knopf <b>Übersetzen</b> neben der Adressleiste übersetzt die ganze Seite mit einem Klick, ein zweiter Klick zeigt wieder das Original. Das passiert auf deinem Rechner mit derselben Technik wie in Firefox – der Seitentext wird an niemanden geschickt. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) von Mozilla.</p>
       <label class="line">
         <span class="label">Übersetzen nach</span>
         <select id="translateto" class="field narrow"></select>
@@ -141,6 +150,20 @@
         <span class="label">Geladene Sprachpakete <small id="translatestorage">–</small></span>
         <span class="actions"><button id="translateclear" class="btn small">Löschen</button></span>
       </div>
+    </section>
+
+    <section class="card" id="toene">
+      <h2>Kattis Stimme</h2>
+      <p class="text small">Katti miaut und schnurrt leise bei wenigen Klicks: wenn du sie anklickst, ein Lesezeichen setzt, das VPN steht, ein Download gestoppt wird oder du aufgeräumt hast. Läuft gerade Musik oder ein Video, bleibt sie still.</p>
+      <div class="line">
+        <span class="label">Leise Töne</span>
+        <label class="switch"><input id="tonan" type="checkbox"><span></span></label>
+      </div>
+      <label class="line">
+        <span class="label">Lautstärke</span>
+        <input id="tonlaut" type="range" min="5" max="100" step="5">
+      </label>
+      <div class="actions"><button id="tonmiau" class="btn small">Miau anhören</button><button id="tonschnurr" class="btn small">Schnurren anhören</button></div>
     </section>
 
     <section class="card">

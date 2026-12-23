@@ -3,7 +3,7 @@
 // bekommen Zugriff auf die Katti-Funktionen – normale Webseiten sehen davon nichts.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
-const KATTI_PAGES = ['neuer-tab', 'einstellungen', 'fehler', 'verlauf', 'korb', 'erweiterungen', 'tor', 'lesezeichen'];
+const KATTI_PAGES = ['neuer-tab', 'einstellungen', 'fehler', 'verlauf', 'korb', 'erweiterungen', 'tor', 'lesezeichen', 'downloads'];
 
 if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
   contextBridge.exposeInMainWorld('katti', {
@@ -43,6 +43,15 @@ if (location.protocol === 'katti:' && KATTI_PAGES.includes(location.hostname)) {
       sources: () => ipcRenderer.invoke('page:bm-sources'),
       import: (id, withHistory) => ipcRenderer.invoke('page:bm-import', String(id), !!withHistory)
     },
+    downloads: {
+      list: () => ipcRenderer.invoke('page:dl-list'),
+      act: (id, action) => ipcRenderer.invoke('page:dl-act', Number(id), String(action)),
+      clear: () => ipcRenderer.invoke('page:dl-clear'),
+      folder: () => ipcRenderer.invoke('page:dl-folder'),
+      onChange: (fn) => ipcRenderer.on('page:downloads', (_e, list) => fn(list))
+    },
+    ton: (name) => ipcRenderer.invoke('page:ton', String(name)),
+    adblockSiteOn: (site) => ipcRenderer.invoke('page:adblock-site', String(site)),
     allowHttp: (url, always) => ipcRenderer.invoke('page:allow-http', String(url || ''), !!always),
     allowDanger: (url) => ipcRenderer.invoke('page:allow-danger', String(url || '')),
     vpnAdd: (text, fileName) => ipcRenderer.invoke('page:vpn-add', String(text || ''), String(fileName || '')),

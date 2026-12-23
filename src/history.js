@@ -170,6 +170,26 @@ function complete(text) {
   return null;
 }
 
+// Vorschläge beim Tippen: Seiten, deren Titel oder Adresse passt – oft und zuletzt besuchte zuerst.
+function suggest(text, limit = 5) {
+  const words = String(text || '').trim().toLowerCase().replace(/^https?:\/\//, '').split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const now = Date.now();
+  const found = new Map();
+  for (let i = entries.length - 1; i >= 0 && i >= entries.length - 8000; i--) {
+    const e = entries[i];
+    const url = e.url.toLowerCase().replace(/^https?:\/\/(www\.)?/, '');
+    const hay = url + ' ' + (e.title || '').toLowerCase();
+    if (!words.every((w) => hay.includes(w))) continue;
+    const key = url.replace(/[#?].*$/, '').replace(/\/$/, '');
+    const hit = found.get(key);
+    const fresh = 1 / (1 + (now - e.t) / (3 * 24 * 3600 * 1000));
+    if (hit) hit.score += 0.6 + fresh * 0.4;
+    else found.set(key, { url: e.url, title: e.title, score: 1 + fresh + (url.startsWith(words[0]) ? 3 : 0) + (url.split('/')[0].includes(words[0]) ? 1 : 0) });
+  }
+  return [...found.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
 function count() {
   return entries.length;
 }
@@ -193,4 +213,4 @@ function importEntries(list) {
   return n;
 }
 
-module.exports = { load, add, setTitle, query, remove, clear, complete, saveNow, count, recordable, importEntries };
+module.exports = { load, add, setTitle, query, remove, clear, complete, suggest, saveNow, count, recordable, importEntries };

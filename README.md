@@ -7,7 +7,7 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
 - **Suchen direkt in der Adressleiste**, ohne Umweg über die Google-Seite.
 - **Katti-Suche:** Standard ist **Google pur**, also Google-Treffer ohne KI-Übersicht, Shopping- und Video-Kästen. Auf jeder Ergebnisseite wiederholst du dieselbe Suche mit einem Klick bei **Brave** oder **Mojeek** (beide mit eigenem, von Google unabhängigem Index).
 - **Kürzel:** `!b` Brave · `!s` Startpage · `!m` Mojeek · `!d` DuckDuckGo · `!yt` YouTube · `!w` Wikipedia · `!maps` Karte · `!gg` normales Google.
-- **Werbeblocker** mit Zähler im Schild. Er nutzt dieselben Filterlisten wie uBlock Origin (uBlock-Filter, Badware, Privacy, Quick-Fixes) plus EasyList und EasyPrivacy, über den Ghostery-Adblocker.
+- **Werbeblocker** mit Zähler am Katzen-Schild. Ein Klick auf das Schild schaltet ihn sofort aus oder ein, der Pfeil daneben zeigt mehr, zum Beispiel „Auf dieser Seite Werbung erlauben“. Er nutzt dieselben Filterlisten wie uBlock Origin (uBlock-Filter, Badware, Privacy, Quick-Fixes) plus EasyList und EasyPrivacy, über den Ghostery-Adblocker.
 - **Pop-up-Schutz:**
   - Werbe-Fenster und Werbe-Tabs blockiert Katti nach den Pop-up-Regeln aus uBlock Origin und EasyList.
   - Fenster, die ohne Klick aufgehen wollen, blockiert Katti immer.
@@ -16,15 +16,23 @@ Katti ist ein eigener Desktop-Browser für Windows und Mac. Unter der Haube stec
   - uBlock Origin selbst läuft in Katti nicht. Die klassische Version gibt es im Chrome Web Store nicht mehr, und uBlock Origin Lite braucht eine Chrome-Schnittstelle (declarativeNetRequest), die Electron nicht hat.
 - **YouTube-Spezialblocker:** entfernt die Werbung schon aus den Daten, bevor der Player sie sieht. Rutscht doch ein Spot durch, wird er stumm vorgespult und übersprungen. Werbekästen und der Hinweis „Werbeblocker nicht erlaubt“ werden ausgeblendet. An- und ausschalten über das Schild-Symbol. Startet ein angeklicktes Video nicht, drückt Katti nach ein paar Sekunden selbst auf Abspielen und lädt notfalls einmal neu.
 - **Claude-Seitenleiste** rechts neben jeder Seite: Knopf „Claude“ oder `Strg+Umschalt+K`.
-- **Seiten übersetzen** mit einem Klick auf **文A** in der Adressleiste (`Strg+Umschalt+U`). Die Übersetzung läuft auf deinem Rechner, mit derselben Technik wie in Firefox. Der Seitentext geht an niemanden. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) aus Mozillas öffentlichem Modell-Verzeichnis. Links und Knöpfe der Seite funktionieren danach weiter, nachgeladener Text wird mitübersetzt. Ein zweiter Klick zeigt wieder das Original. Mit Rechtsklick wählst du die Ausgangssprache von Hand oder öffnest die Seite in Google Translate.
+- **Seiten übersetzen** mit einem Klick auf **Übersetzen** neben der Adressleiste (`Strg+Umschalt+U`). Die Übersetzung läuft auf deinem Rechner, mit derselben Technik wie in Firefox. Der Seitentext geht an niemanden. Pro Sprache lädt Katti einmalig ein Sprachpaket (ca. 20–40 MB) aus Mozillas öffentlichem Modell-Verzeichnis. Links und Knöpfe der Seite funktionieren danach weiter, nachgeladener Text wird mitübersetzt. Ein zweiter Klick zeigt wieder das Original. Mit Rechtsklick wählst du die Ausgangssprache von Hand oder öffnest die Seite in Google Translate.
 - **Man sieht, welcher Tab Ton macht:** Spielt ein Tab etwas ab, hüpfen in ihm kleine orange Balken und oben am Tab leuchtet eine Linie. Ein Klick darauf schaltet ihn stumm. Spielt ein Tab im Hintergrund, zeigt die Leiste oben rechts, welcher es ist. Ein Klick führt hin, ein Klick auf den Lautsprecher macht ihn stumm. Im Tab-Menü gibt es zusätzlich „Alle anderen Tabs stummschalten“.
 - **Verlauf** mit Suche, Tagesgruppen und „Zuletzt geschlossen“ (`Strg+H`, Mac `⌘Y`). Die Adressleiste ergänzt beim Tippen Seiten, die du oft besuchst.
+- **Download-Stopp:** Ist die Pfote in der Leiste an, hält Katti jede Datei an, die eine Seite laden will, und fragt erst. Bei Programmen warnt sie extra. Bis du zustimmst, liegt die Datei unter harmlosem Namen beiseite, nicht im Downloads-Ordner. Alle Downloads mit Pause, Abbrechen und „Im Ordner zeigen“ stehen unter `katti://downloads` (`Strg+J`).
+- **Tab-Details:** Maus kurz auf einen Tab halten, dann zeigt Katti Titel, Adresse, Speicherverbrauch und ein Vorschaubild. Tabs lassen sich mit der Maus verschieben und per Rechtsklick **anheften**.
+- **Vorschläge beim Tippen:** offene Tabs, Lesezeichen und besuchte Seiten, mit Pfeiltasten und Enter wählbar. Alles kommt vom eigenen Rechner. In privaten Tabs gibt es keine.
+- **Rechtsklick überall:** Kopieren, Ausschneiden, Einfügen (auch ohne Formatierung), Markiertes suchen, übersetzen oder vorlesen, Link- und Bild-Funktionen, Bildschirmfoto (Ausschnitt oder ganze Seite), Seite als PDF speichern, Quelltext.
+- **Kattis Stimme:** leises Miauen und Schnurren bei wenigen Klicks. Läuft Musik oder ein Video, bleibt sie still. Lautstärke und Aus-Schalter: Rechtsklick auf die Katze oder Einstellungen → „Kattis Stimme“.
 - **Tabs bleiben im Gedächtnis:** Beim nächsten Start sind alle Tabs wieder da. Sie laden erst, wenn du sie anklickst. Tabs, die lange niemand angesehen hat, schlafen (💤) und sparen Speicher.
 - **Katti gegen Tab-Chaos:** Das Katzen-Maskottchen oben zählt deine Tabs und wird bei zu vielen immer zerzauster. Dann schlägt Katti eine **Aufräumrunde** vor (`Strg+Umschalt+A`): Tab für Tab entscheidest du „Erledigt“, „In den Korb“ oder „Behalten“. Jeder erledigte Tab bringt ein 🐟-Leckerli, mit genug Leckerlis steigst du vom Kätzchen bis zur Legendären Katzenkönigin auf. Tabs für später kommen in den **Katzenkorb** statt offen zu bleiben. Das Tab-Limit und wann alte Tabs von selbst in den Korb wandern, stellst du in den Einstellungen ein.
 - **Erweiterungen aus dem Chrome Web Store**, mit Knöpfen oben rechts in der Leiste. Empfehlungen wie SponsorBlock, Dark Reader oder Bitwarden findest du unter `katti://erweiterungen`.
 - **Private Tabs** (`Strg+Umschalt+N`): kein Verlauf, eigene Cookies, nach dem Schließen ist alles weg.
 - **Tor-Tabs** (`Alt+Umschalt+N`, Mac `⌥⌘N`): surfen über das Tor-Netzwerk. Tor ist eingebaut, du musst nichts installieren.
-- **Katti-VPN (WireGuard) mit Not-Aus:** Unter `katti://einstellungen/#vpn` ziehst du die WireGuard-Datei deines VPN-Anbieters hinein (z. B. Proton VPN, auch kostenlos, oder Mullvad), dann den Schalter an. Oben in der Leiste zeigt ein Knopf, ob der Tunnel steht und in welchem Land du rauskommst. Fällt der Tunnel aus, geht **gar nichts** mehr raus (Not-Aus), bis er wieder steht. Katti verbindet sich von selbst neu. WebRTC (Video-Anrufe) läuft bei eingeschaltetem VPN nur durch den Tunnel, damit deine echte IP nicht durchsickert. Der Schlüssel liegt verschlüsselt auf deinem Rechner.
+- **Katti-VPN mit Länder-Auswahl:** Der VPN-Knopf oben hat zwei Hälften. Links schaltest du mit einem Klick ein und aus, rechts auf der Flagge wählst du das Land (`Alt+V`, dann tippen und Enter). Es gibt zwei Arten von Ländern:
+  - **Schnell:** mit WireGuard-Dateien deines VPN-Anbieters (z. B. Proton VPN, auch kostenlos, oder Mullvad), am besten eine pro Land. Lädst du so eine Datei in Katti herunter, bietet Katti an, sie gleich zu übernehmen. Das Land erkennt Katti selbst. Die Schlüssel liegen verschlüsselt auf deinem Rechner.
+  - **Ohne Konto:** geht sofort, läuft aber über das Tor-Netz und ist langsamer. Google, YouTube, Banken und Shops fragen dabei öfter nach. Für Seiten, auf denen du angemeldet bist, nimm lieber ein schnelles Land.
+  - **Not-Aus:** Fällt die Verbindung aus, geht **gar nichts** mehr raus, bis sie wieder steht. Katti verbindet sich von selbst neu. WebRTC (Video-Anrufe) verrät bei eingeschaltetem VPN deine echte IP nicht.
 - **Proxy:** Alternativ trägst du in den Einstellungen einen SOCKS5- oder HTTP-Proxy ein. „Meine IP prüfen“ zeigt, ob es wirkt.
 - **Nur HTTPS:** Katti öffnet Seiten immer verschlüsselt. Kann eine Seite kein https, fragt Katti nach, bevor sie unverschlüsselt lädt (einmal oder für diese Seite immer).
 - **Warnung vor gefährlichen Seiten:** Seiten mit Schadsoftware oder Betrug (Listen „URLhaus“ und „Phishing Filter“ des malware-filter-Projekts, täglich aktualisiert) stoppt Katti mit einer roten Warnseite.
@@ -82,8 +90,8 @@ Gut zu wissen: Netflix entscheidet selbst über die Qualität. In Browsern diese
 
 1. Bei Proton VPN ein kostenloses Konto anlegen und auf `account.protonvpn.com` anmelden.
 2. Links **Downloads** → **WireGuard configuration**: Plattform egal (z. B. „Router“ oder „Windows“), ein Land wählen und **Create**, dann die `.conf`-Datei herunterladen.
-3. In Katti `katti://einstellungen/#vpn` öffnen und die Datei hineinziehen (oder den Inhalt einfügen). Schalter an – fertig.
-4. Der Knopf oben in der Leiste wird grün und zeigt das Land. Ein Klick darauf zeigt Status, IP und ein Menü zum Wechseln.
+3. Oben fragt Katti: „VPN-Datei erkannt … aufnehmen?“ Auf **Hinzufügen** klicken, dann auf das Land. Hast du die Datei woanders heruntergeladen, nimm in der Länder-Auswahl **VPN-Datei hinzufügen** (gern mehrere auf einmal).
+4. Der Knopf oben wird grün und zeigt die Flagge. Für weitere Länder erstellst du bei Proton weitere Dateien.
 
 Jeder andere Anbieter mit WireGuard-Dateien klappt genauso (Mullvad, IVPN, AirVPN, die eigene FRITZ!Box …).
 
@@ -104,6 +112,9 @@ Jeder andere Anbieter mit WireGuard-Dateien klappt genauso (Mullvad, IVPN, AirVP
 | `Strg+D` | Lesezeichen setzen / entfernen |
 | `Strg+Umschalt+O` | Lesezeichen öffnen |
 | `Alt+P` | Video als Bild im Bild |
+| `Alt+V` | VPN-Land wählen |
+| `Strg+J` (Mac: `⌥⌘L`) | Downloads |
+| `Strg+Umschalt+S` | Bildschirmfoto kopieren |
 | `Strg+Umschalt+K` | Claude-Seitenleiste |
 | `Strg+H` (Mac: `⌘Y`) | Verlauf |
 | `Strg+Umschalt+N` | Privater Tab |
@@ -120,7 +131,7 @@ Jeder andere Anbieter mit WireGuard-Dateien klappt genauso (Mullvad, IVPN, AirVP
 - **Kein eigener Passwort-Speicher** und **kein Sync** zwischen Geräten. Für Passwörter eignet sich die Erweiterung Bitwarden.
 - **Nicht signiert:** Katti hat (noch) kein Code-Signatur-Zertifikat. Darum warnt Windows SmartScreen beim ersten Download, und manche Virenscanner (z. B. Bitdefender) sind misstrauisch.
 - **Erweiterungen:** Die meisten laufen, aber nicht jede Chrome-Schnittstelle gibt es in Katti. Wenn eine Erweiterung zickt, liegt es meist daran.
-- **VPN-Konto brauchst du selbst:** Katti bringt den Tunnel mit, die Server kommen von deinem Anbieter (Proton VPN Free reicht). Das VPN gilt nur für Katti, nicht für andere Programme. Für echte Anonymität nimm einen Tor-Tab, ein VPN versteckt nur deine IP.
+- **Für schnelle VPN-Länder brauchst du ein eigenes Konto:** Katti bringt den Tunnel mit, die Server kommen von deinem Anbieter (Proton VPN Free reicht). Ohne Konto geht es nur über Tor, also langsamer. Das VPN gilt nur für Katti, nicht für andere Programme. Für echte Anonymität nimm einen Tor-Tab, ein VPN versteckt nur deine IP.
 - **Google-Anmeldung:** Katti meldet sich bei Google ehrlich mit seinem Namen. So verlangt es Google von Browsern, und das klappt mit aktuellem Electron in der Regel. Ob Google die Anmeldung zulässt, entscheidet am Ende aber Google.
 - **YouTube** ändert seine Werbung ständig. Wenn der Spezialblocker mal nicht greift, kommt die Reparatur als normales Update. Hängt ein Video, notiert Katti das in `katti-youtube-protokoll.txt` (im selben Ordner wie die Einstellungen). Die Datei hilft bei der Fehlersuche.
 
@@ -128,8 +139,8 @@ Jeder andere Anbieter mit WireGuard-Dateien klappt genauso (Mullvad, IVPN, AirVP
 
 - `src/main.js`: das Herz (Fenster, Tabs, Menüs, Kürzel)
 - `src/search.js`: Katti-Suche · `src/adblock.js`: Werbeblocker · `src/popups.js`: Pop-up-Schutz · `src/updater.js`: Updates
-- `src/vpn.js`: Katti-VPN (WireGuard über wireproxy) · `src/shield.js`: Nur-HTTPS und Gefahrenliste · `src/bookmarks.js`: Lesezeichen und Umzug · `src/defaultbrowser.js`: Standardbrowser
-- `src/translate.js` + `src/translator/`: Übersetzen (Bergamot) · `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
+- `src/vpn.js`: Katti-VPN (WireGuard über wireproxy) · `src/torland.js`: Länder ohne Konto (über Tor) · `src/laender.js`: Ländernamen und Erkennung · `src/ui/vpn.*`: Länder-Auswahl · `src/shield.js`: Nur-HTTPS und Gefahrenliste · `src/bookmarks.js`: Lesezeichen und Umzug · `src/defaultbrowser.js`: Standardbrowser
+- `src/translate.js` + `src/translator/`: Übersetzen (Bergamot) · `src/downloads.js`: Downloads und Download-Stopp · `src/ui/karte.*`: Tab-Karte und Vorschläge · `src/history.js`: Verlauf · `src/tabcare.js`: Katzenkorb und Leckerlis · `src/network.js`: Proxy, DNS, privat & Tor · `src/extensions.js`: Erweiterungen
 - `src/selftest.js`: Selbsttest, der bei jeder Änderung auf GitHub den echten Browser durchprobiert
 - `src/ui/`: die Leiste oben · `src/pages/`: Startseite, Einstellungen, Fehlerseite
 - `build/`: App-Symbole und die castLabs-Signatur-Schritte
@@ -138,6 +149,6 @@ Jeder andere Anbieter mit WireGuard-Dateien klappt genauso (Mullvad, IVPN, AirVP
 
 ## Lizenz
 
-Katti steht unter der GPL-3.0 (wegen der eingebauten Erweiterungs-Unterstützung aus `electron-chrome-extensions`). Du darfst Katti frei nutzen, ändern und weitergeben. Wer eine veränderte Fassung weitergibt, muss den Quellcode mitliefern. Der eingebaute VPN-Baustein ist [wireproxy](https://github.com/whyvl/wireproxy) (ISC-Lizenz), gebaut aus dem Quellcode.
+Katti steht unter der GPL-3.0 (wegen der eingebauten Erweiterungs-Unterstützung aus `electron-chrome-extensions`). Du darfst Katti frei nutzen, ändern und weitergeben. Wer eine veränderte Fassung weitergibt, muss den Quellcode mitliefern. Der eingebaute VPN-Baustein ist [wireproxy](https://github.com/whyvl/wireproxy) (ISC-Lizenz), gebaut aus dem Quellcode. Die Flaggen stammen aus [flag-icons](https://github.com/lipis/flag-icons) (MIT-Lizenz). Das Miauen ist eine bearbeitete Aufnahme aus dem Spiel [Brain Party](https://launchpad.net/brainparty) von Paul Hudson (GPL-3.0 oder neuer), das Schnurren ist berechnet.
 
 Viel Spaß beim Surfen! 🐾

@@ -470,7 +470,7 @@ async function neueFunktionen(k) {
   await sleep(500);
   const before = k.buildState().active.translate;
   ok(before && before.offer && before.pageLang === 'en', 'Übersetzen: Knopf bietet sich bei englischer Seite an', JSON.stringify(before));
-  ok(!(await js(ui, "document.querySelector('#translate').hidden")), 'Übersetzen: Knopf ist in der Adressleiste zu sehen');
+  ok(!(await js(ui, "document.querySelector('#translate').hidden")), 'Übersetzen: Knopf ist in der Leiste zu sehen');
   const started = Date.now();
   await js(ui, "document.querySelector('#translate').click(), true");
   await waitFor(() => en.translate && ['fertig', 'fehler'].includes(en.translate.phase), 240000, 500);
@@ -656,7 +656,7 @@ async function vpnTest(k) {
   ok(t.wc.getWebRTCIPHandlingPolicy() === 'disable_non_proxied_udp', 'VPN: WebRTC verrät die echte Adresse nicht', t.wc.getWebRTCIPHandlingPolicy());
   const ui = k.win().webContents;
   await sleep(300);
-  const btn = await js(ui, "(() => { const b = document.querySelector('#vpnbtn'); return { cls: b.className, text: b.textContent.trim() }; })()");
+  const btn = await js(ui, "(() => { const b = document.querySelector('#vpnbox'); return { cls: b.className, text: b.textContent.trim() }; })()");
   ok(/verbunden/.test(btn.cls), 'VPN: Knopf in der Leiste zeigt „an“', JSON.stringify(btn));
   await shotAll('19-vpn', k);
 
@@ -675,6 +675,364 @@ async function vpnTest(k) {
   const off = await leakTest('https://example.com/');
   ok(/offen/.test(off), 'VPN aus: normale Verbindung wieder da', off);
   ok(t.wc.getWebRTCIPHandlingPolicy() === 'default', 'VPN aus: WebRTC wieder normal', t.wc.getWebRTCIPHandlingPolicy());
+}
+
+// VPN-Knopf mit Länder-Auswahl. Braucht ein Tor-Netz (echt oder über KATTI_TEST_TORRC).
+// KATTI_TEST_WG_DATEIEN: WireGuard-Dateien mit laufenden Test-Servern, durch Komma getrennt (freiwillig).
+async function laenderTest(k) {
+  const ui = k.win().webContents;
+  await settle(ui);
+  const foto = async (name) => {
+    await sleep(350);
+    if (process.env.KATTI_TEST_FOTOS) {
+      try { require('child_process').execFileSync('import', ['-window', 'root', path.join(process.env.KATTI_TEST_FOTOS, name + '.png')]); } catch (e) { console.log('Foto', e.message); }
+    } else if (k.vpnPanel()) await shot(name, k.vpnPanel());
+  };
+  const page = k.active();
+  const p = (code) => js(k.vpnPanel(), code);
+  const st = () => k.vpn.status();
+  const done = (ms = 100000) => waitFor(() => ['verbunden', 'fehler'].includes(st().phase), ms, 150);
+  const route = () => session.defaultSession.resolveProxy('https://example.com/');
+  const open = async () => {
+    if (!k.vpnPanel()) { await sleep(300); await js(ui, "document.querySelector('#vpnland').click()"); }
+    await waitFor(async () => k.vpnPanel() && await p("document.querySelectorAll('.land').length > 0"), 5000, 50);
+    return k.vpnPanel();
+  };
+  const pickLand = (id) => p(`(() => { const all = [...document.querySelectorAll('.land')].filter((r) => r.dataset.id === ${JSON.stringify(id)}); if (all.length) all[all.length - 1].click(); return all.length; })()`);
+
+  await foto('30-aus');
+  await js(ui, "document.querySelector('#vpnbtn').click()");
+  await waitFor(() => !!k.vpnPanel(), 3000, 50);
+  await open();
+  watchConsole(k.vpnPanel(), 'Länder-Auswahl');
+  ok(!!k.vpnPanel(), 'VPN-Knopf ohne Land: Auswahl geht auf');
+  const lands = await p("[...document.querySelectorAll('.land .name')].map((n) => n.textContent)");
+  ok(lands.includes('Deutschland') && lands.includes('Niederlande') && lands.includes('USA'), 'Auswahl zeigt Länder ohne Konto', lands.join(', '));
+  ok(await waitFor(() => p("[...document.querySelectorAll('.land img')].every((i) => i.complete && i.naturalWidth > 0)"), 4000), 'Flaggen sind da');
+  await foto('31-auswahl');
+
+  await p("(() => { const s = document.querySelector('#search'); s.value = 'holland'; s.dispatchEvent(new Event('input')); })()");
+  const hits = await p("[...document.querySelectorAll('.land')].map((r) => r.dataset.id).join()");
+  ok(hits === 'tor:NL', 'Suche findet „holland“', hits);
+  await p("(() => { const s = document.querySelector('#search'); s.value = ''; s.dispatchEvent(new Event('input')); })()");
+
+  await pickLand('tor:DE');
+  await sleep(200);
+  ok(await p("!document.querySelector('#ask').hidden") && st().phase === 'aus', 'Erstes Mal ohne Konto: Hinweis kommt vor dem Verbinden');
+  await foto('32-hinweis');
+  let t0 = Date.now();
+  await p("document.querySelector('#askyes').click()");
+  await waitFor(() => st().enabled, 3000, 20);
+  const early = await route();
+  ok(/127\.0\.0\.1:9\b/.test(early), 'Not-Aus gilt schon beim Verbinden', early);
+  await waitFor(() => st().progress > 10, 20000, 30);
+  await foto('33-verbindet');
+  await done();
+  ok(st().phase === 'verbunden' && st().code === 'DE', 'Deutschland verbunden', `${((Date.now() - t0) / 1000).toFixed(1)} s · ${JSON.stringify({ phase: st().phase, ip: st().ip, code: st().code, error: st().error, log: st().log })}`);
+  const ipDe = st().ip;
+  ok(/SOCKS5 127\.0\.0\.1:\d+$/.test(await route()), 'Alles läuft durch den Weg, kein Ausweichen', await route());
+  ok(page.wc.getWebRTCIPHandlingPolicy() === 'disable_non_proxied_udp', 'WebRTC verrät die echte Adresse nicht');
+  await foto('34-verbunden');
+
+  await open();
+  t0 = Date.now();
+  await pickLand('tor:NL');
+  await waitFor(() => st().active === 'tor:NL', 2000, 10);
+  await done();
+  ok(st().phase === 'verbunden' && st().code === 'NL' && st().ip !== ipDe, 'Wechsel in die Niederlande', `${((Date.now() - t0) / 1000).toFixed(1)} s · ${st().ip} ${st().code} ${st().error}`);
+  const seen = [];
+  for (let i = 0; i < 6; i++) {
+    await session.defaultSession.closeAllConnections();
+    try { seen.push(await (await session.defaultSession.fetch('https://check.torproject.org/api/ip?' + i, { cache: 'no-store' })).json()); } catch (e) { seen.push({ IP: e.message }); }
+  }
+  const where = await Promise.all(seen.map((x) => require('./torland').countryOf(x.IP)));
+  ok(where.every((c) => c === 'NL'), 'Auch weitere Verbindungen enden alle im gewählten Land', where.join(' '));
+  k.loadInTab(page, 'https://check.torproject.org/');
+  await settle(page.wc);
+  await foto('35-niederlande');
+
+  // Schnell hintereinander klicken: das letzte Land gewinnt.
+  await open();
+  await pickLand('tor:DE');
+  await sleep(60);
+  await pickLand('tor:SE');
+  await sleep(60);
+  await pickLand('tor:NL');
+  await sleep(100);
+  await done();
+  await sleep(1500);
+  ok(st().phase === 'verbunden' && st().code === 'NL' && st().active === 'tor:NL', 'Schnelles Umschalten: letztes Land gewinnt', JSON.stringify({ a: st().active, c: st().code, p: st().phase, e: st().error }));
+
+  // Absturz: Not-Aus, dann von selbst wieder da.
+  k.vpn.simulateCrash();
+  await waitFor(() => st().phase === 'fehler', 5000, 20);
+  ok(st().phase === 'fehler' && /127\.0\.0\.1:9\b/.test(await route()), 'Not-Aus nach Absturz: nichts geht raus', await route());
+  await open();
+  await foto('36-notaus');
+  await waitFor(() => st().phase === 'verbunden', 90000, 200);
+  ok(st().phase === 'verbunden' && st().code === 'NL', 'Verbindet sich nach dem Absturz von selbst neu', st().error);
+
+  // Ein Klick aus, ein Klick an (Tor bleibt kurz bereit).
+  if (k.vpnPanel()) k.vpnPanel().emit('blur');
+  await sleep(300);
+  await js(ui, "document.querySelector('#vpnbtn').click()");
+  await waitFor(() => !st().enabled, 3000, 20);
+  ok(!st().enabled && !/127\.0\.0\.1:9\b|SOCKS5/.test(await route()), 'Ein Klick: VPN aus, normale Verbindung', await route());
+  t0 = Date.now();
+  await js(ui, "document.querySelector('#vpnbtn').click()");
+  await waitFor(() => st().enabled, 3000, 20);
+  await done();
+  ok(st().phase === 'verbunden' && st().code === 'NL', 'Ein Klick: VPN wieder an, gleiches Land', `${((Date.now() - t0) / 1000).toFixed(1)} s ${JSON.stringify({ p: st().phase, c: st().code, ip: st().ip, a: st().active, e: st().error })}`);
+
+  // Eigene VPN-Dateien (schnelle Länder)
+  const files = (process.env.KATTI_TEST_WG_DATEIEN || '').split(',').filter(Boolean);
+  if (files.length) {
+    k.offerVpnFile(files[0]);
+    await sleep(500);
+    ok(k.buildState().banner && /VPN-Datei erkannt: /.test(k.buildState().banner.text), 'Heruntergeladene VPN-Datei wird erkannt', k.buildState().banner && k.buildState().banner.text);
+    await foto('37-datei-erkannt');
+    for (const f of files) { k.offerVpnFile(f); k.bannerAction('vpndatei'); await sleep(700); }
+    ok(st().profiles.length === files.length && st().profiles.every((x) => x.cc), 'Dateien hinzugefügt, Land erkannt', st().profiles.map((x) => `${x.name}: ${x.land}`).join(', '));
+    ok(!/PrivateKey/.test(JSON.stringify(k.config.get().vpn)), 'Schlüssel liegt nur verschlüsselt in den Einstellungen');
+    await open();
+    await foto('38-schnelle-laender');
+    for (const x of st().profiles) {
+      await open();
+      t0 = Date.now();
+      await pickLand(x.id);
+      await waitFor(() => st().active === x.id && st().phase !== 'verbunden', 2000, 5);
+      await done(45000);
+      ok(st().phase === 'verbunden' && st().activeCc === x.cc, `Schnelles Land ${x.land} verbunden`, `${((Date.now() - t0) / 1000).toFixed(1)} s ${st().error}`);
+      k.loadInTab(page, 'http://10.77.0.1:8077/');
+      await settle(page.wc);
+      ok(new RegExp('WG-' + x.cc).test(await js(page.wc, 'document.body.innerText')), `Seite kommt durch den Server ${x.land}`, await js(page.wc, 'document.title'));
+    }
+    await open();
+    await foto('39-wireguard-an');
+    await pickLand('tor:DE');
+    await waitFor(() => st().active === 'tor:DE', 2000, 10);
+    await done();
+    ok(st().phase === 'verbunden' && st().code === 'DE', 'Zurück auf ein Land ohne Konto', st().error);
+    const set = k.openKattiPage('katti://einstellungen/#vpn');
+    await settle(set.wc);
+    await foto('40-einstellungen');
+  }
+  ok(consoleErrors.length === 0, 'Keine Fehlermeldungen in der Auswahl', consoleErrors.join(' | '));
+  console.log('HILFSPROGRAMM ' + k.vpn.helperPid());
+}
+
+// Komfort: Schutz-Knöpfe, Download-Stopp, Tabs verschieben/anheften, Tab-Karte, Vorschläge, Rechtsklick, Fotos, Töne.
+async function komfortTest(k) {
+  const http = require('http');
+  const os = require('os');
+  const { clipboard, nativeImage } = require('electron');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'katti-downloads-'));
+  app.setPath('downloads', dir);
+  const server = http.createServer((q, r) => {
+    const u = new URL(q.url, 'http://x');
+    if (u.pathname === '/datei') {
+      const n = Number(u.searchParams.get('n'));
+      r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${u.searchParams.get('f')}"`, 'content-length': n });
+      return r.end(Buffer.alloc(n, 65));
+    }
+    if (u.pathname === '/bild.svg') { r.writeHead(200, { 'content-type': 'image/svg+xml' }); return r.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#e8741c"/></svg>'); }
+    const n = u.pathname.slice(1) || 'start';
+    r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    return r.end(`<!doctype html><html lang="en"><title>Seite ${n} über Drachen</title><body style="margin:0;font:20px/1.6 Georgia,serif;background:hsl(${(n.charCodeAt(0) * 47) % 360} 45% 90%)"><div style="padding:50px 70px"><h1>Seite ${n}</h1><p id="t">Ein kleiner Text über Drachen in den Bergen.</p><p><a id="d" href="/datei?f=rechnung.pdf&n=300000">Datei laden</a> <a id="x" href="/datei?f=spiel.exe&n=5000">Programm laden</a></p><img id="i" src="/bild.svg"><p><input id="e" value="Text im Feld"></p><div style="height:2400px;background:linear-gradient(#ffaa0033,#0088ff66)"></div><p>Ganz unten</p></div>`);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const ui = k.win().webContents;
+  await settle(ui);
+  const foto = async (name) => {
+    await sleep(350);
+    if (process.env.KATTI_TEST_FOTOS) {
+      try { require('child_process').execFileSync('import', ['-window', 'root', path.join(process.env.KATTI_TEST_FOTOS, name + '.png')]); } catch (e) { console.log('Foto', e.message); }
+    } else await shotAll(name, k);
+  };
+  const el = (sel) => js(ui, `(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: r.width, h: r.height }; })()`);
+  const mouse = (type, x, y, more = {}) => ui.sendInputEvent({ type, x, y, button: 'left', clickCount: 1, ...more });
+  const labels = (list) => (list || []).filter((i) => i && i.label).map((i) => i.label);
+  const blocked = async () => { try { await session.defaultSession.fetch('https://www.googletagmanager.com/gtm.js', { cache: 'no-store' }); return false; } catch (e) { return /BLOCKED_BY_CLIENT/.test(e.message); } };
+
+  const a = k.active();
+  k.loadInTab(a, base + '/alpha');
+  await settle(a.wc);
+  watchConsole(ui, 'Leiste');
+
+  // 1. Übersetzen-Knopf und Schutz-Knöpfe
+  ok(await js(ui, "(() => { const b = document.querySelector('#translate'); return !b.hidden && b.textContent.trim() === 'Übersetzen' && b.getBoundingClientRect().width > 60; })()"), 'Übersetzen-Knopf steht mit Beschriftung in der Leiste');
+  await waitFor(() => k.adblock.status().ready, 60000, 200);
+  await foto('50-leiste-an');
+  ok(await blocked(), 'Werbeblocker an: Tracker wird blockiert');
+  await js(ui, "document.querySelector('#shield').click()");
+  await waitFor(() => !k.adblock.status().enabled, 3000, 50);
+  ok(!(await blocked()) && k.config.get().adblock === false, 'Ein Klick: Werbeblocker aus, ohne Neustart');
+  await settle(a.wc);
+  await js(ui, "document.querySelector('#dlstop').click()");
+  await sleep(200);
+  ok(k.dl.status().stop, 'Ein Klick: Download-Stopp an');
+  await foto('51-adblock-aus-stopp-an');
+  await js(ui, "document.querySelector('#shield').click()");
+  await waitFor(() => k.adblock.status().enabled, 3000, 50);
+  ok(await blocked(), 'Noch ein Klick: Werbeblocker wieder an');
+  await settle(a.wc);
+
+  // 2. Download-Stopp
+  await js(a.wc, "document.querySelector('#d').click()");
+  await waitFor(() => k.dl.held().length === 1, 5000, 50);
+  await sleep(700);
+  ok(k.dl.held().length === 1 && !fs.readdirSync(dir).includes('rechnung.pdf'), 'Download wird angehalten, keine fertige Datei', fs.readdirSync(dir).join(', '));
+  ok(k.banner() && k.banner().kind === 'dlstopp' && /rechnung\.pdf/.test(k.banner().text), 'Katti fragt nach', k.banner() && k.banner().text);
+  await foto('52-download-gestoppt');
+  k.bannerAction('dlladen');
+  await waitFor(() => k.dl.list()[0].state === 'completed', 8000, 50);
+  ok(fs.existsSync(path.join(dir, 'rechnung.pdf')) && fs.statSync(path.join(dir, 'rechnung.pdf')).size === 300000, '„Laden“ holt die Datei vollständig');
+  await js(a.wc, "document.querySelector('#x').click()");
+  await waitFor(() => k.dl.held().length === 1, 5000, 50);
+  await sleep(300);
+  ok(/Achtung/.test(k.banner().text), 'Programme bekommen eine Warnung', k.banner().text);
+  await foto('53-programm');
+  k.bannerAction('dlweg');
+  await sleep(600);
+  ok(fs.readdirSync(dir).join() === 'rechnung.pdf', '„Verwerfen“ hinterlässt nichts', fs.readdirSync(dir).join(', '));
+  const imgMenu = k.menu(a.wc, { x: 5, y: 5, mediaType: 'image', srcURL: base + '/bild.svg', editFlags: {} }, a);
+  imgMenu.find((i) => i.label === 'Bild speichern').click();
+  await waitFor(() => fs.existsSync(path.join(dir, 'bild.svg')), 5000, 50);
+  ok(fs.existsSync(path.join(dir, 'bild.svg')), 'Selbst per Rechtsklick gespeichert: lädt trotz Stopp');
+  const dt = k.openKattiPage('katti://downloads/');
+  watchConsole(dt.wc, 'Downloads');
+  await settle(dt.wc);
+  ok(await js(dt.wc, "document.querySelectorAll('#list .row').length === 3 && document.querySelector('#stop').checked"), 'Downloads-Seite zeigt alle drei');
+  await foto('54-downloads');
+  k.toggleDownloadStop(false);
+
+  // 3. Tabs: Karte, verschieben, anheften
+  const tabsMade = ['beta', 'gamma', 'delta'].map((n) => k.createTab(`${base}/${n}`, { activate: false, user: true }));
+  for (const t of tabsMade) await settle(t.wc);
+  k.activateTab(tabsMade[1].id);
+  await sleep(700);
+  k.activateTab(a.id);
+  await sleep(600);
+  const gamma = tabsMade[1];
+  let pos = await el(`.tab[data-id="${gamma.id}"]`);
+  mouse('mouseMove', pos.x, pos.y);
+  await waitFor(() => k.card(), 4000, 50);
+  await sleep(300);
+  const info = k.card() ? await js(k.card(), "({ t: document.querySelector('#title').textContent, h: document.querySelector('#host').textContent, f: document.querySelector('#facts').textContent, img: !document.querySelector('#thumb').hidden && document.querySelector('#thumb').naturalWidth })") : null;
+  ok(info && /Seite gamma/.test(info.t) && info.img > 0, 'Tab-Karte mit Titel, Details und Vorschaubild', JSON.stringify(info));
+  await foto('55-tab-karte');
+  mouse('mouseMove', 400, 300);
+  await js(ui, `document.querySelector('.tab[data-id="${gamma.id}"]').dispatchEvent(new MouseEvent('mouseleave'))`);
+  await waitFor(() => !k.card(), 2000, 50);
+  ok(!k.card(), 'Karte verschwindet wieder');
+
+  const before = k.order();
+  const first = await el(`.tab[data-id="${before[0]}"]`);
+  const lastId = before[before.length - 1];
+  pos = await el(`.tab[data-id="${lastId}"]`);
+  mouse('mouseDown', pos.x, pos.y);
+  for (let i = 1; i <= 12; i++) { mouse('mouseMove', Math.round(pos.x + (first.x - 30 - pos.x) * (i / 12)), pos.y, { modifiers: ['leftButtonDown'] }); await sleep(25); }
+  await foto('56-verschieben');
+  mouse('mouseUp', first.x - 30, pos.y);
+  await sleep(300);
+  ok(k.order()[0] === lastId, 'Tab mit der Maus ganz nach links gezogen', `${before} → ${k.order()}`);
+  ok((await js(ui, "[...document.querySelectorAll('.tab')].map((t) => Number(t.dataset.id))")).join() === k.order().join(), 'Leiste und Reihenfolge stimmen überein');
+
+  k.pinTab(gamma.id, true);
+  await sleep(200);
+  ok(k.order()[0] === gamma.id, 'Angehefteter Tab steht links');
+  labels(k.tabMenu(a.id)).includes('Andere Tabs schließen') && k.tabMenu(a.id).find((i) => i.label === 'Andere Tabs schließen').click();
+  await sleep(300);
+  ok(k.order().join() === [gamma.id, a.id].join(), '„Andere Tabs schließen“ lässt angeheftete offen', k.order().join());
+  k.saveAll();
+  ok(k.config.get().session.tabs.some((t) => t.pinned && /gamma/.test(t.url)), 'Anheften bleibt beim nächsten Start');
+
+  // 4. Vorschläge beim Tippen
+  k.activateTab(a.id);
+  ui.focus();
+  await js(ui, "(() => { const i = document.querySelector('#address'); i.focus(); i.select(); })()");
+  for (const c of 'drachen') { ui.sendInputEvent({ type: 'char', keyCode: c }); await sleep(30); }
+  await waitFor(() => k.card(), 3000, 50);
+  await sleep(200);
+  const rows = k.card() ? await js(k.card(), "[...document.querySelectorAll('.zeile')].map((z) => z.className + '|' + z.textContent)") : [];
+  ok(rows.length >= 3 && /suche/.test(rows[0]) && rows.some((r) => /zeile tab/.test(r)) && rows.some((r) => /zeile verlauf/.test(r)), 'Vorschläge: Suche, offener Tab und Verlauf', rows.join(' ‖ '));
+  await foto('57-vorschlaege');
+  const goal = k.buildSuggestions('drachen').findIndex((x) => x.art === 'verlauf');
+  for (let i = 0; i < goal; i++) { ui.sendInputEvent({ type: 'keyDown', keyCode: 'Down' }); await sleep(40); }
+  const want = k.buildSuggestions('drachen')[goal].url;
+  ui.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  ui.sendInputEvent({ type: 'char', keyCode: '\r' });
+  await settle(k.active().wc);
+  ok(k.active().wc.getURL() === want && !k.card(), 'Pfeiltaste und Enter öffnen den Vorschlag', `${k.active().wc.getURL()} / ${want}`);
+  const priv = k.createTab('katti://neuer-tab/', { kind: 'privat', user: true });
+  await settle(priv.wc);
+  await js(ui, "(() => { const i = document.querySelector('#address'); i.focus(); i.value = 'drachen'; i.dispatchEvent(new InputEvent('input', { inputType: 'insertText' })); })()");
+  await sleep(500);
+  ok(!k.card(), 'Private Tabs: keine Vorschläge aus dem Verlauf');
+  k.closeTab(priv.id);
+
+  // 5. Rechtsklick
+  const t = k.active();
+  k.loadInTab(t, base + '/alpha');
+  await settle(t.wc);
+  await js(t.wc, "getSelection().selectAllChildren(document.querySelector('#t'))");
+  const text = await js(t.wc, 'getSelection().toString()');
+  await clipboard.writeText('leer');
+  const sel = k.menu(t.wc, { x: 5, y: 5, mediaType: 'none', selectionText: text, editFlags: { canCopy: true } }, t);
+  sel.find((i) => i.label === 'Kopieren').click();
+  await sleep(300);
+  ok((await clipboard.readText()).trim() === text.trim(), 'Rechtsklick → Kopieren', (await clipboard.readText()));
+  ok(['Kopieren', 'Vorlesen', 'Mit Google Translate übersetzen'].every((l) => labels(sel).includes(l)), 'Menü für markierten Text', labels(sel).join(' · '));
+  sel.find((i) => i.label === 'Vorlesen').click();
+  await waitFor(() => k.banner() && /Vorlese-Stimme/.test(k.banner().text), 4000, 100);
+  // Mit Stimme liest Katti gerade vor, ohne Stimme erklärt sie, wie man eine bekommt.
+  ok(k.speaking() > 0 || (k.banner() && /Vorlese-Stimme/.test(k.banner().text)), 'Vorlesen startet oder erklärt, was fehlt', k.speaking() ? 'liest' : k.banner() && k.banner().text);
+  const pageMenu = labels(k.menu(t.wc, { x: 5, y: 5, mediaType: 'none', editFlags: {} }, t));
+  ok(['Zurück', 'Neu laden', 'Alles auswählen', 'Adresse der Seite kopieren', 'Bildschirmfoto', 'Seite speichern', 'Drucken …', 'Quelltext anzeigen', 'Untersuchen'].every((l) => pageMenu.includes(l)), 'Menü für die Seite', pageMenu.join(' · '));
+  const linkMenu = labels(k.menu(t.wc, { x: 5, y: 5, mediaType: 'none', linkURL: base + '/zwei', linkText: 'Zwei', editFlags: {} }, t));
+  ok(['Link in neuem Tab öffnen', 'Link in privatem Tab öffnen', 'Link-Adresse kopieren', 'Link-Text kopieren', 'Link-Ziel speichern'].every((l) => linkMenu.includes(l)), 'Menü für Links', linkMenu.join(' · '));
+  await js(t.wc, "document.querySelector('#e').focus(), document.querySelector('#e').select()");
+  const f = { canUndo: true, canRedo: true, canCut: true, canCopy: true, canPaste: true, canDelete: true };
+  const field = k.menu(t.wc, { x: 5, y: 5, mediaType: 'none', isEditable: true, selectionText: 'Text im Feld', editFlags: f }, t);
+  field.find((i) => i.label === 'Ausschneiden').click();
+  await sleep(250);
+  ok((await clipboard.readText()) === 'Text im Feld' && (await js(t.wc, "document.querySelector('#e').value")) === '', 'Rechtsklick im Feld → Ausschneiden');
+  field.find((i) => i.label === 'Einfügen').click();
+  await sleep(250);
+  ok((await js(t.wc, "document.querySelector('#e').value")) === 'Text im Feld', 'Rechtsklick im Feld → Einfügen');
+
+  // 6. Bildschirmfotos und Quelltext
+  await k.screenshot(t, 'kopieren');
+  await sleep(300);
+  const clipItem = (await clipboard.read()).find((x) => x.types.includes('image/png'));
+  const clipImg = clipItem ? nativeImage.createFromBuffer(Buffer.from(await (await clipItem.getType('image/png')).arrayBuffer())) : nativeImage.createEmpty();
+  ok(!clipImg.isEmpty(), 'Bildschirmfoto liegt in der Zwischenablage', JSON.stringify(clipImg.getSize()));
+  await k.screenshot(t, 'ganz');
+  const png = fs.readdirSync(dir).find((x) => x.endsWith('.png'));
+  const size = png ? nativeImage.createFromPath(path.join(dir, png)).getSize() : { height: 0 };
+  ok(size.height > 2500, 'Ganze Seite als Bild gespeichert', `${png} ${JSON.stringify(size)}`);
+  k.showSource(t);
+  await settle(k.active().wc);
+  ok(k.active().wc.getURL().startsWith('view-source:'), 'Quelltext öffnet sich', k.active().wc.getURL());
+  k.closeTab(k.active().id);
+
+  // 7. Töne
+  await js(ui, "delete window.kattiLastTon, document.querySelector('#mascot').click()");
+  await waitFor(() => js(ui, '!!window.kattiLastTon'), 4000, 100);
+  const played = await js(ui, 'window.kattiLastTon');
+  ok(played && played.length > 0.5, 'Klick auf Katti: leiser Ton', JSON.stringify(played));
+  k.config.set({ toene: { an: false, laut: 60 } });
+  await sleep(4200);
+  await js(ui, "delete window.kattiLastTon, document.querySelector('#mascot').click()");
+  await sleep(500);
+  ok(!(await js(ui, '!!window.kattiLastTon')), 'Töne aus: Katti bleibt still');
+  const set = k.openKattiPage('katti://einstellungen/#toene');
+  watchConsole(set.wc, 'Einstellungen');
+  await settle(set.wc);
+  await foto('58-einstellungen');
+  ok(consoleErrors.length === 0, 'Keine Fehlermeldungen', consoleErrors.join(' | '));
+  server.close();
 }
 
 // Sicherheit & Komfort: Nur-HTTPS, Gefahrenseiten, Lesezeichen mit Import, Bild im Bild.
@@ -779,6 +1137,8 @@ async function run(k) {
     else if (process.argv.includes('--neues')) await neueFunktionen(k);
     else if (process.argv.includes('--popups')) await popupTest(k);
     else if (process.argv.includes('--vpn')) await vpnTest(k);
+    else if (process.argv.includes('--laender')) await laenderTest(k);
+    else if (process.argv.includes('--komfort')) await komfortTest(k);
     else if (process.argv.includes('--schutz')) await schutzTest(k);
     else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);

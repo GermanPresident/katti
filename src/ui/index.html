@@ -24,9 +24,9 @@
         <span id="siteicon" aria-hidden="true"></span>
         <input id="address" type="text" spellcheck="false" placeholder="Suchen oder Adresse eingeben" aria-label="Adressleiste">
         <button type="button" id="zoom" class="pill" hidden title="Zoom zurücksetzen"></button>
-        <button type="button" id="translate" class="translate" hidden title="Seite übersetzen (Strg+Umschalt+U)"><span class="ico"></span><span id="translatetext" class="ttext" hidden></span></button>
         <button type="button" id="star" class="icon-btn tiny" title="Als Lesezeichen merken (Strg+D)"></button>
       </form>
+      <button type="button" id="translate" class="translate" hidden title="Seite übersetzen (Strg+Umschalt+U)"><span class="ico"></span><span id="translatetext" class="ttext"></span></button>
 
       <div id="soundchip" class="soundchip" hidden>
         <button id="soundgo" class="soundgo" title=""><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><span id="soundicon" class="tab-icon"></span><span id="soundtitle" class="soundtitle"></span><span id="soundmore" class="soundmore" hidden></span></button>
@@ -36,9 +36,16 @@
       <button id="korbbtn" class="icon-btn korb" title="Korb – geparkte Tabs"><span class="ico"></span><span id="korbcount" class="badge"></span></button>
       <button id="update" class="pill update" hidden></button>
       <button id="download" class="pill download" hidden></button>
-      <button id="vpnbtn" class="vpnbtn" title="Katti-VPN"><span class="ico"></span><span id="vpnlabel">VPN</span></button>
+      <div id="shieldbox" class="vpnbox shieldbox">
+        <button id="shield" class="shield" aria-label="Werbeblocker"><span class="ico"></span></button>
+        <button id="shieldmenu" class="vpnland" title="Mehr zum Werbeblocker" aria-label="Mehr zum Werbeblocker"><span id="blocked" class="badge"></span><span class="ico"></span></button>
+      </div>
+      <div id="vpnbox" class="vpnbox">
+        <button id="vpnbtn" class="vpnbtn" title="VPN ein- oder ausschalten"><span class="ico"></span><span id="vpnlabel">VPN</span></button>
+        <button id="vpnland" class="vpnland" title="Land wählen (Alt+V)" aria-label="VPN-Land wählen"><img id="vpnflag" alt="" hidden><span class="ico"></span></button>
+      </div>
       <button id="popupchip" class="popupchip" hidden></button>
-      <button id="shield" class="icon-btn shield" title="Werbeblocker"><span class="ico"></span><span id="blocked" class="badge"></span></button>
+      <button id="dlstop" class="dlstop" aria-label="Download-Stopp"><span class="ico"></span><span id="dlheld" class="badge"></span></button>
       <button id="ki" class="ki-btn" title="KI-Seitenleiste (Strg+Umschalt+K)"><span class="ico"></span><span>Claude</span></button>
       <button id="menu" class="icon-btn" title="Menü"></button>
     </div>
