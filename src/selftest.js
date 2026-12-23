@@ -326,6 +326,7 @@ async function ytAttrappe(k) {
   // Für den Ablenkungs-Stopp: die Bausteine der echten Seite, einmal Startseite, einmal Video.
   const quiet = (inner, home) => `<!doctype html><html><head><meta charset="utf-8"><title>Ruhe</title></head><body><ytd-app>
 <ytd-guide-entry-renderer id="g-shorts"><a title="Shorts" href="/shorts/">Shorts</a></ytd-guide-entry-renderer>
+<ytd-mini-guide-entry-renderer id="g-klein"><a href="/shorts/xyz">Symbol</a></ytd-mini-guide-entry-renderer>
 <ytd-guide-entry-renderer id="g-abos"><a title="Abos" href="/feed/subscriptions">Abos</a></ytd-guide-entry-renderer>
 ${home ? '<ytd-browse page-subtype="home"><ytd-rich-grid-renderer id="feed">Vorschläge</ytd-rich-grid-renderer></ytd-browse>' : ''}${inner}</ytd-app></body></html>`;
   const quietWatch = quiet(`<ytd-watch-flexy><div id="movie_player" class="html5-video-player"><div class="ytp-ce-element" id="karte">Karte</div>
@@ -411,7 +412,7 @@ ${home ? '<ytd-browse page-subtype="home"><ytd-rich-grid-renderer id="feed">Vors
   await js(k.win().webContents, "document.querySelector('#ruhe').click()");
   await sleep(900);
   v = await seen(q.wc);
-  ok(!v.related && !v['g-shorts'] && !v.karte, 'Ein Klick: Vorschläge, Shorts und Endkarten weg', JSON.stringify(v));
+  ok(!v.related && !v['g-shorts'] && !v['g-klein'] && !v.karte, 'Ein Klick: Vorschläge, Shorts und Endkarten weg', JSON.stringify(v));
   ok(v.titel && v.playlist && v['g-abos'] && v.comments, 'Titel, Playlist, Abos und Kommentare bleiben');
   ok((await js(q.wc, "document.querySelector('.ytp-autonav-toggle-button').getAttribute('aria-checked')")) === 'false', 'Autoplay ist aus');
   ok(/an/.test(await js(k.win().webContents, "document.querySelector('#ruhe').className")), 'Symbol zeigt „an“');

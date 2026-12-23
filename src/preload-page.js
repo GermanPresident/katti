@@ -323,7 +323,7 @@ if (location.protocol === 'https:' && /^(www\.|m\.)?youtube\.com$/i.test(locatio
     shorts: [
       'ytd-rich-shelf-renderer[is-shorts]', 'ytd-reel-shelf-renderer', 'grid-shelf-view-model:has(ytm-shorts-lockup-view-model)',
       'ytm-shorts-lockup-view-model', 'ytm-shorts-lockup-view-model-v2',
-      'ytd-guide-entry-renderer:has(a[title="Shorts"])', 'ytd-mini-guide-entry-renderer:has(a[title="Shorts"])',
+      'ytd-guide-entry-renderer:has(a[title="Shorts"], a[href^="/shorts"])', 'ytd-mini-guide-entry-renderer:has(a[title="Shorts"], a[href^="/shorts"])',
       'ytd-mini-guide-entry-renderer[aria-label="Shorts"]', 'yt-tab-shape[tab-title="Shorts"]',
       ...['ytd-video-renderer', 'ytd-rich-item-renderer', 'ytd-grid-video-renderer', 'ytd-compact-video-renderer', 'yt-lockup-view-model']
         .map((t) => `${t}:has(a[href^="/shorts/"])`)
