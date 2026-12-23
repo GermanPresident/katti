@@ -2098,6 +2098,34 @@ function toggleYouTubeBlocker() {
   broadcastConfig();
 }
 
+// ── Ablenkungs-Stopp (YouTube ohne Vorschläge, Shorts und Autoplay) ──
+const RUHE = {
+  start: 'Startseite leeren', vorschlaege: 'Vorschläge neben dem Video', shorts: 'Shorts',
+  ende: 'Vorschläge am Ende und bei Pause', autoplay: 'Autoplay ausschalten', kommentare: 'Kommentare'
+};
+const ruheStand = () => ({ ...config.DEFAULTS.ruhe, ...(config.get().ruhe || {}) });
+
+function setRuhe(patch) {
+  const next = ruheStand();
+  for (const k of ['an', ...Object.keys(RUHE)]) if (typeof patch[k] === 'boolean') next[k] = patch[k];
+  if (next.an && !config.get().ruhe.an) ton('schnurren');
+  config.set({ ruhe: next });
+  for (const t of tabs.values()) if (alive(t) && isYouTubeUrl(t.wc.getURL())) t.wc.send('ruhe:stand', next);
+  scheduleState();
+  broadcastConfig();
+}
+
+function showRuheMenu(x, y) {
+  const st = ruheStand();
+  popupMenu([
+    { label: st.an ? 'Ablenkungs-Stopp ist an' : 'Ablenkungs-Stopp ist aus', enabled: false },
+    { label: st.an ? 'Ausschalten' : 'Einschalten', click: () => setRuhe({ an: !st.an }) },
+    SEP,
+    { label: 'Auf YouTube ausblenden', enabled: false },
+    ...Object.entries(RUHE).map(([k, label]) => ({ label, type: 'checkbox', checked: st[k], click: () => setRuhe({ [k]: !st[k] }) }))
+  ], x, y);
+}
+
 function restartApp() {
   saveWindowState();
   saveSessionNow();
@@ -2369,6 +2397,7 @@ function buildState() {
     sidebarOpen,
     adblock: { ...adblock.status(), here: !(t && siteSetting('adblockOffSites', siteOfTab(t))) },
     downloads: dl.status(),
+    ruhe: ruheStand().an,
     vpn: (() => { const v = vpn.status(); delete v.log; return v; })(),
     update: updater.status(),
     engines: search.CHIP_ENGINES.map((e) => ({ id: e.id, name: e.name })),
@@ -2524,6 +2553,7 @@ function pageConfig() {
     adblockStatus: adblock.status(),
     needsRestart: c.adblock && (c.cookieBanner !== false) !== startCookieBanner,
     toene: c.toene,
+    ruhe: ruheStand(),
     downloadStop: c.downloadStop === true,
     adblockOffSites: c.adblockOffSites || [],
     update: updater.status(),
@@ -2646,6 +2676,9 @@ function registerIpc() {
     else openKattiPage(DOWNLOADS_PAGE);
   });
   onUI('ui:dl-stop', () => toggleDownloadStop());
+  onUI('ui:ruhe', () => setRuhe({ an: !ruheStand().an }));
+  onUI('ui:ruhe-menu', (x, y) => showRuheMenu(x, y));
+  ipcMain.on('ruhe:stand', (e) => { e.returnValue = ruheStand(); });
   onUI('ui:dl-menu', (x, y) => showDownloadMenu(x, y));
   onUI('ui:adblock-toggle', () => { setAdblock(!config.get().adblock).catch(() => {}); });
   onUI('ui:mascot-menu', (x, y) => showMascotMenu(x, y));
@@ -2904,6 +2937,7 @@ function registerIpc() {
     if (typeof clean.adblock === 'boolean' && clean.adblock !== config.get().adblock) { setAdblock(clean.adblock).catch(() => {}); }
     const before = config.get().sidebarUrl;
     const ytBefore = config.get().youtubeAdblock !== false;
+    if (patch && patch.ruhe && typeof patch.ruhe === 'object') setRuhe(patch.ruhe);
     config.set(clean);
     if (typeof clean.youtubeAdblock === 'boolean' && clean.youtubeAdblock !== ytBefore) reloadYouTubeTabs();
     if (clean.sidebarUrl && clean.sidebarUrl !== before && sidebar) sidebar.webContents.loadURL(clean.sidebarUrl).catch(() => {});
@@ -2955,7 +2989,7 @@ function selftestApi() {
     vpn,
     vpnPanel: () => (vpnPanelOpen ? vpnPanel.webContents : null),
     card: () => (cardOpen ? card.webContents : null),
-    dl, setAdblock, toggleDownloadStop, pinTab, reorderTab, screenshot, showSource, showTabCard, buildSuggestions,
+    dl, setRuhe, setAdblock, toggleDownloadStop, pinTab, reorderTab, screenshot, showSource, showTabCard, buildSuggestions,
     order: () => order.slice(),
     speaking: () => speaking.size,
     banner: () => banner,

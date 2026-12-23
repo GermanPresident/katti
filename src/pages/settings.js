@@ -368,6 +368,7 @@
     if (document.activeElement !== name) name.value = cfg.name || '';
     $('#restore').checked = !!cfg.restoreSession;
     $('#dlstop').checked = !!cfg.downloadStop;
+    for (const box of document.querySelectorAll('[data-ruhe]')) box.checked = !!(cfg.ruhe || {})[box.dataset.ruhe];
     const ton = cfg.toene || {};
     $('#tonan').checked = !!ton.an;
     if (document.activeElement !== $('#tonlaut')) $('#tonlaut').value = ton.laut || 60;
@@ -388,6 +389,7 @@
   // ── Eingaben ─────────────────────────────────
   $('#name').addEventListener('change', (e) => save({ name: e.target.value }));
   $('#adblock').addEventListener('change', (e) => save({ adblock: e.target.checked }));
+  for (const box of document.querySelectorAll('[data-ruhe]')) box.addEventListener('change', () => save({ ruhe: { [box.dataset.ruhe]: box.checked } }));
   $('#dlstop').addEventListener('change', (e) => save({ downloadStop: e.target.checked }));
   $('#tonan').addEventListener('change', (e) => save({ toene: { an: e.target.checked } }));
   $('#tonlaut').addEventListener('change', async (e) => { await save({ toene: { laut: Number(e.target.value) } }); katti.ton('miau'); });

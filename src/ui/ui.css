@@ -57,7 +57,8 @@ body.fullscreen #tabstrip { padding-left: 8px; }
   height: 100%;
   min-width: 0;
   flex: 0 1 auto;
-  overflow: hidden;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
 }
 
 .drag-fill { flex: 1; height: 100%; }
@@ -566,6 +567,8 @@ svg.spezial .g { fill: var(--cut, #17171d); stroke: none; }
 .dlstop:hover { color: var(--text); background: var(--hover); }
 .dlstop.an { color: #1b1030; background: #b892ff; border-color: #b892ff; }
 .dlstop.an:hover { background: #c9abff; }
+.ruhe.an { color: #06202f; background: #7cc4ff; border-color: #7cc4ff; --cut: #7cc4ff; }
+.ruhe.an:hover { background: #9bd2ff; }
 .dlstop.held .ico { animation: tpulse 1.1s ease-in-out infinite; }
 .dlstop:focus-visible, .translate:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .dlstop.held .ico, .translate.busy .ico { animation: none; } }
@@ -576,6 +579,7 @@ svg.spezial .g { fill: var(--cut, #17171d); stroke: none; }
   .translate:not(.busy):not(.offer) { padding: 0 8px; }
 }
 @media (max-width: 900px) {
+  .ruhe:not(.passt) { display: none; }
   .ki-btn span:last-child { display: none; }
   .ki-btn { padding: 0 9px; }
   .vpnbox:not(.verbindet):not(.verbindet-test):not(.fehler) #vpnlabel { display: none; }

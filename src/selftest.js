@@ -323,8 +323,20 @@ async function ytAttrappe(k) {
   fetch('/youtubei/v1/player?v=' + id).then((r) => r.json()).then((j) => { window.__player = j; });
   fetch('/youtubei/v1/next').then((r) => r.json()).then((j) => { window.__next = j; });
 </script></body></html>`;
+  // Für den Ablenkungs-Stopp: die Bausteine der echten Seite, einmal Startseite, einmal Video.
+  const quiet = (inner, home) => `<!doctype html><html><head><meta charset="utf-8"><title>Ruhe</title></head><body><ytd-app>
+<ytd-guide-entry-renderer id="g-shorts"><a title="Shorts" href="/shorts/">Shorts</a></ytd-guide-entry-renderer>
+<ytd-guide-entry-renderer id="g-abos"><a title="Abos" href="/feed/subscriptions">Abos</a></ytd-guide-entry-renderer>
+${home ? '<ytd-browse page-subtype="home"><ytd-rich-grid-renderer id="feed">Vorschläge</ytd-rich-grid-renderer></ytd-browse>' : ''}${inner}</ytd-app></body></html>`;
+  const quietWatch = quiet(`<ytd-watch-flexy><div id="movie_player" class="html5-video-player"><div class="ytp-ce-element" id="karte">Karte</div>
+<button id="auto"><div class="ytp-autonav-toggle-button" aria-checked="true" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true')">Autoplay</div></button></div>
+<h1 id="titel">Video</h1><div id="playlist">Playlist</div><div id="related">Vorschläge</div><ytd-comments id="comments">Kommentare</ytd-comments></ytd-watch-flexy>`);
   const server = https.createServer({ cert: fs.readFileSync(process.env.KATTI_TEST_CERT), key: fs.readFileSync(process.env.KATTI_TEST_KEY) }, (req, res) => {
     const url = new URL(req.url, 'https://www.youtube.com');
+    if (url.pathname === '/' || url.pathname.startsWith('/shorts/') || (url.searchParams.get('v') || '').startsWith('ruhe')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(url.pathname === '/' ? quiet('', true) : quietWatch);
+    }
     if (url.pathname === '/watch') {
       const id = url.searchParams.get('v');
       loads[id] = (loads[id] || 0) + 1;
@@ -389,6 +401,34 @@ async function ytAttrappe(k) {
   await sleep(16000);
   ok(loads.login1 === 1, 'Attrappe: Video mit Anmeldepflicht wird in Ruhe gelassen', `${loads.login1} Ladevorgänge`);
   k.closeTab(d.id);
+
+  // Ablenkungs-Stopp
+  const seen = (wc) => js(wc, "Object.fromEntries([...document.querySelectorAll('[id]')].map((e) => [e.id, e.offsetParent !== null && getComputedStyle(e).display !== 'none']))");
+  const q = k.createTab('https://www.youtube.com/watch?v=ruhe1', { activate: true });
+  await settle(q.wc);
+  let v = await seen(q.wc);
+  ok(v.related && v.comments && v['g-shorts'] && v.karte, 'Ablenkungs-Stopp aus: YouTube bleibt, wie es ist', JSON.stringify(v));
+  await js(k.win().webContents, "document.querySelector('#ruhe').click()");
+  await sleep(900);
+  v = await seen(q.wc);
+  ok(!v.related && !v['g-shorts'] && !v.karte, 'Ein Klick: Vorschläge, Shorts und Endkarten weg', JSON.stringify(v));
+  ok(v.titel && v.playlist && v['g-abos'] && v.comments, 'Titel, Playlist, Abos und Kommentare bleiben');
+  ok((await js(q.wc, "document.querySelector('.ytp-autonav-toggle-button').getAttribute('aria-checked')")) === 'false', 'Autoplay ist aus');
+  ok(/an/.test(await js(k.win().webContents, "document.querySelector('#ruhe').className")), 'Symbol zeigt „an“');
+  k.setRuhe({ kommentare: true });
+  await sleep(300);
+  ok(!(await seen(q.wc)).comments, 'Kommentare auf Wunsch weg');
+  k.loadInTab(q, 'https://www.youtube.com/');
+  await settle(q.wc);
+  ok(!(await seen(q.wc)).feed && /Ruhe/.test(await js(q.wc, "getComputedStyle(document.querySelector('ytd-browse'), '::before').content")), 'Startseite ist leer und sagt warum');
+  k.loadInTab(q, 'https://www.youtube.com/shorts/ruhe12345');
+  await waitFor(() => /watch\?v=ruhe12345/.test(q.wc.getURL()), 6000, 100);
+  ok(/watch\?v=ruhe12345/.test(q.wc.getURL()), 'Short öffnet sich als normales Video', q.wc.getURL());
+  await settle(q.wc);
+  await shotAll('60-ablenkungs-stopp', k);
+  k.setRuhe({ an: false, kommentare: false });
+  await sleep(400);
+  ok((await seen(q.wc)).related, 'Ausgeschaltet: alles wieder da, ohne Neuladen');
   server.close();
 }
 
@@ -948,6 +988,19 @@ async function komfortTest(k) {
   k.saveAll();
   ok(k.config.get().session.tabs.some((t) => t.pinned && /gamma/.test(t.url)), 'Anheften bleibt beim nächsten Start');
 
+  // Sehr viele Tabs: der letzte bleibt erreichbar.
+  const many = [];
+  for (let i = 0; i < 28; i++) many.push(k.createTab('katti://korb/', { activate: false }));
+  k.activateTab(many[27].id);
+  await sleep(500);
+  const inView = (id) => js(ui, `(() => { const r = document.querySelector('.tab[data-id="${id}"]').getBoundingClientRect(); const b = document.querySelector('#tabs').getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; })()`);
+  ok(await inView(many[27].id), '30 Tabs: der letzte ist zu sehen');
+  await foto('59-viele-tabs');
+  k.activateTab(k.order()[0]);
+  await sleep(300);
+  ok(await inView(k.order()[0]), '30 Tabs: zurück zum ersten');
+  for (const m of many) k.closeTab(m.id);
+
   // 4. Vorschläge beim Tippen
   k.activateTab(a.id);
   ui.focus();
@@ -1127,6 +1180,28 @@ async function schutzTest(k) {
   ok(k.adblock.status().mode === 'ghostery', 'Werbeblocker mit Cookie-Banner-Listen geladen', JSON.stringify(k.adblock.status()));
 }
 
+// Schaut sich das echte YouTube an und schreibt auf, welche Regeln greifen. Lässt den Test nie scheitern,
+// denn YouTube zeigt Test-Rechnern oft nur eine Einwilligungs- oder Anmeldeseite.
+async function youtubeEcht(k) {
+  const count = (wc) => js(wc, `(() => { const n = (s) => { const l = [...document.querySelectorAll(s)]; return l.filter((e) => e.offsetParent !== null).length + '/' + l.length; };
+    return { titel: document.title, adresse: location.href.slice(0, 90), related: n('#related'), empfohlen: n('#related yt-lockup-view-model, #related ytd-compact-video-renderer'), shortsMenue: n('a[title="Shorts"]'), shortsRegal: n('ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], grid-shelf-view-model, ytm-shorts-lockup-view-model'), shortsLinks: n('a[href^="/shorts/"]'), autoplay: (document.querySelector('.ytp-autonav-toggle-button') || { getAttribute: () => 'fehlt' }).getAttribute('aria-checked'), kommentare: n('ytd-comments'), suche: n('ytd-video-renderer') }; })()`);
+  for (const [name, url] of [['video', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'], ['suche', 'https://www.youtube.com/results?search_query=drachen'], ['start', 'https://www.youtube.com/']]) {
+    try {
+      k.setRuhe({ an: false });
+      const t = k.createTab(url, { activate: true });
+      await settle(t.wc);
+      await sleep(7000);
+      console.log(`YOUTUBE ${name} AUS ${JSON.stringify(await count(t.wc))}`);
+      await shot(`70-yt-${name}-aus`, t.wc);
+      k.setRuhe({ an: true });
+      await sleep(1500);
+      console.log(`YOUTUBE ${name} AN  ${JSON.stringify(await count(t.wc))}`);
+      await shot(`71-yt-${name}-an`, t.wc);
+    } catch (e) { console.log(`YOUTUBE ${name} ${e.message}`); }
+  }
+  k.setRuhe({ an: false });
+}
+
 async function run(k) {
   const timeout = setTimeout(() => {
     console.log('SELBSTTEST ✗ Zeitüberschreitung');
@@ -1139,6 +1214,7 @@ async function run(k) {
     else if (process.argv.includes('--vpn')) await vpnTest(k);
     else if (process.argv.includes('--laender')) await laenderTest(k);
     else if (process.argv.includes('--komfort')) await komfortTest(k);
+    else if (process.argv.includes('--youtube-echt')) await youtubeEcht(k);
     else if (process.argv.includes('--schutz')) await schutzTest(k);
     else if (process.argv.includes('--phase2')) await phase2(k);
     else await phase1(k);

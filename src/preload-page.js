@@ -307,6 +307,81 @@ if (location.protocol === 'https:' && YT_HOST.test(location.hostname)) {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  Ablenkungs-Stopp: blendet auf YouTube aus, was zum Weiterklicken verführt
+//  (Vorschläge, Shorts, Startseite, Endkarten, Autoplay, auf Wunsch Kommentare).
+//  Suche, Abos, Playlists und das Video selbst bleiben.
+// ─────────────────────────────────────────────────────────────
+if (location.protocol === 'https:' && /^(www\.|m\.)?youtube\.com$/i.test(location.hostname)) {
+  const HIDE = {
+    start: [
+      'ytd-browse[page-subtype="home"] ytd-rich-grid-renderer', 'ytd-browse[page-subtype="home"] #header',
+      'ytd-guide-entry-renderer:has(a[href^="/feed/trending"])', 'ytd-guide-entry-renderer:has(a[href^="/feed/explore"])'
+    ],
+    vorschlaege: [
+      'ytd-watch-flexy #related', 'ytd-watch-grid #related', 'ytd-watch-next-secondary-results-renderer', 'ytd-watch-metadata + #related'
+    ],
+    shorts: [
+      'ytd-rich-shelf-renderer[is-shorts]', 'ytd-reel-shelf-renderer', 'grid-shelf-view-model:has(ytm-shorts-lockup-view-model)',
+      'ytm-shorts-lockup-view-model', 'ytm-shorts-lockup-view-model-v2',
+      'ytd-guide-entry-renderer:has(a[title="Shorts"])', 'ytd-mini-guide-entry-renderer:has(a[title="Shorts"])',
+      'ytd-mini-guide-entry-renderer[aria-label="Shorts"]', 'yt-tab-shape[tab-title="Shorts"]',
+      ...['ytd-video-renderer', 'ytd-rich-item-renderer', 'ytd-grid-video-renderer', 'ytd-compact-video-renderer', 'yt-lockup-view-model']
+        .map((t) => `${t}:has(a[href^="/shorts/"])`)
+    ],
+    ende: [
+      '.ytp-endscreen-content', '.html5-endscreen', '.ytp-ce-element', '.ytp-suggestion-set', '.ytp-pause-overlay',
+      '.ytp-fullscreen-grid', '.ytp-autonav-endscreen-countdown-overlay'
+    ],
+    kommentare: ['ytd-comments', '#comments.ytd-watch-flexy', 'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-comments-section"]']
+  };
+  const NOTE = `ytd-browse[page-subtype="home"]::before {
+    content: 'Hier ist Ruhe. Such oben, was du wirklich sehen willst.'; display: block; padding: 22vh 24px 0; text-align: center;
+    font: 500 20px/1.5 Roboto, Arial, sans-serif; color: var(--yt-spec-text-secondary, #888); }`;
+  let set = null;
+  let css = '';
+  let autoplayDone = '';
+
+  const paint = () => {
+    const root = document.head || document.documentElement;
+    if (!root) return;
+    let style = document.getElementById('katti-ruhe');
+    if (!css) { if (style) style.remove(); return; }
+    if (!style) { style = document.createElement('style'); style.id = 'katti-ruhe'; root.appendChild(style); }
+    if (style.textContent !== css) style.textContent = css;
+  };
+  const use = (next) => {
+    set = next && next.an ? next : null;
+    css = '';
+    if (set) {
+      const list = Object.keys(HIDE).filter((k) => set[k]).flatMap((k) => HIDE[k]);
+      // Jede Regel einzeln: kennt YouTube eine nicht mehr, gelten die anderen weiter.
+      css = list.map((s) => `${s} { display: none !important; }`).join('\n') + (set.start ? '\n' + NOTE : '');
+    }
+    autoplayDone = '';
+    paint();
+  };
+  const check = () => {
+    paint();
+    if (!set) return;
+    // Shorts als normales Video öffnen, ohne das endlose Weiterwischen.
+    const short = /^\/shorts\/([\w-]{5,20})/.exec(location.pathname);
+    if (set.shorts && short) { location.replace('/watch?v=' + short[1]); return; }
+    if (set.autoplay && location.pathname === '/watch' && autoplayDone !== location.search) {
+      const button = document.querySelector('.ytp-autonav-toggle-button');
+      if (button) {
+        autoplayDone = location.search; // nur einmal pro Video, danach entscheidest du
+        if (button.getAttribute('aria-checked') === 'true') button.click();
+      }
+    }
+  };
+  try { use(ipcRenderer.sendSync('ruhe:stand')); } catch (e) { /* dann eben ohne */ }
+  ipcRenderer.on('ruhe:stand', (_e, next) => use(next));
+  new MutationObserver((_m, o) => { if (document.documentElement) { paint(); o.disconnect(); } }).observe(document, { childList: true });
+  document.addEventListener('DOMContentLoaded', check);
+  setInterval(check, 400);
+}
+
+// ─────────────────────────────────────────────────────────────
 //  Seite übersetzen (Kattis Übersetzer läuft lokal, siehe translate.js)
 //  Übersetzt Textabschnitte. Links, Knöpfe, Bilder und alle anderen Elemente bleiben
 //  dieselben Elemente – nur der Text dazwischen wird ersetzt. So funktionieren Seiten weiter.

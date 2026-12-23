@@ -49,6 +49,9 @@
     pfoteAn: '<ellipse class="f" cx="5.6" cy="9.2" rx="1.9" ry="2.5" transform="rotate(-24 5.6 9.2)"/><ellipse class="f" cx="9.6" cy="5.6" rx="2" ry="2.7" transform="rotate(-8 9.6 5.6)"/><ellipse class="f" cx="14.4" cy="5.6" rx="2" ry="2.7" transform="rotate(8 14.4 5.6)"/><ellipse class="f" cx="18.4" cy="9.2" rx="1.9" ry="2.5" transform="rotate(24 18.4 9.2)"/><path class="f" d="M12 10.2c2.7 0 5.2 2.5 5.2 4.7 0 1.7-1.3 2.4-2.7 2.2-.9-.1-1.7-.4-2.5-.4s-1.6.3-2.5.4c-1.4.2-2.7-.5-2.7-2.2 0-2.2 2.5-4.7 5.2-4.7z"/><path d="M4 21.2h16"/>',
     pfoteAus: '<path d="M12 3.8v10.4M7.7 10.2 12 14.5l4.3-4.3"/><path d="M4 16.5v2.2c0 1 .8 1.8 1.8 1.8h12.4c1 0 1.8-.8 1.8-1.8v-2.2"/>'
   };
+  // Ablenkungs-Stopp. An: Katze schläft in Ruhe. Aus: Video-Symbol.
+  SPECIAL.ruheAn = '<path class="f" d="M2.8 6.1 6.6 8.2a12.5 12.5 0 0 1 5.8 0l3.8-2.1.5 6.6c.3 5-2.7 8.3-7.2 8.3s-7.5-3.3-7.2-8.3z"/><path class="c" d="M5.3 13.2q1.2 1.3 2.4 0M11.3 13.2q1.2 1.3 2.4 0"/><path d="M17 3.2h4.2L17 8.2h4.2"/>';
+  SPECIAL.ruheAus = '<rect x="3.2" y="5.2" width="17.6" height="13.6" rx="3.5"/><path d="M10.4 9.3v5.4l4.5-2.7z"/>';
   const special = (name) => `<svg class="spezial" viewBox="0 0 24 24">${SPECIAL[name]}</svg>`;
   const setSpecial = (box, name) => { if (box.dataset.icon !== name) { box.innerHTML = special(name); box.dataset.icon = name; } };
 
@@ -136,6 +139,14 @@
     hoverTimer = setTimeout(() => { hoverShown = id; api.tabHover(id, el.getBoundingClientRect().left); }, hoverShown ? 120 : 550);
   }
 
+  // Viele Tabs: mit dem Mausrad durchscrollen, der aktive Tab bleibt immer sichtbar.
+  tabsBox.addEventListener('wheel', (e) => {
+    if (tabsBox.scrollWidth <= tabsBox.clientWidth) return;
+    e.preventDefault();
+    tabsBox.scrollLeft += e.deltaY || e.deltaX;
+  }, { passive: false });
+  let shownTab = '';
+
   // Tabs mit der Maus verschieben
   let drag = null;
   function startDrag(el, id, e) {
@@ -166,6 +177,7 @@
         api.tabOrder(id, next);
       }
       const box = tabsBox.getBoundingClientRect();
+      if (ev.clientX > box.right - 24) tabsBox.scrollLeft += 14; else if (ev.clientX < box.left + 24) tabsBox.scrollLeft -= 14;
       const base = el.getBoundingClientRect().left;
       const want = Math.max(box.left, Math.min(box.right - w, left));
       el.style.transform = `translateX(${Math.round(want - base)}px)`;
@@ -255,6 +267,12 @@
       }
       if (!drag && tabsBox.children[i] !== el) tabsBox.insertBefore(el, tabsBox.children[i] || null);
     });
+    const now = s.activeId + '|' + s.tabs.length;
+    if (!drag && now !== shownTab) {
+      shownTab = now;
+      const el = tabEls.get(s.activeId);
+      if (el) el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
   }
 
   // ── Adressleiste ──────────────────────────────
@@ -404,6 +422,12 @@
   $('#shield').addEventListener('click', () => api.adblockToggle());
   $('#shieldmenu').addEventListener('click', shieldMenu);
   $('#shieldbox').addEventListener('contextmenu', (e) => { e.preventDefault(); shieldMenu(); });
+  $('#ruhe').addEventListener('click', () => api.ruhe());
+  $('#ruhe').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const r = $('#ruhe').getBoundingClientRect();
+    api.ruheMenu(r.left, r.bottom + 4);
+  });
   $('#dlstop').addEventListener('click', () => api.downloadStop());
   $('#dlstop').addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -654,6 +678,14 @@
     $('#shield').title = abOn ? `Werbeblocker ist an: ${a ? a.blocked : 0} auf dieser Seite, ${ab.total || 0} seit dem Start. Klick schaltet ihn aus.`
       : ab.enabled ? 'Werbeblocker macht auf dieser Seite Pause. Klick schaltet ihn ganz aus, der Pfeil daneben zeigt mehr.'
       : 'Werbeblocker ist aus. Klick schaltet ihn ein.';
+
+    const ruhe = $('#ruhe');
+    ruhe.classList.toggle('an', !!s.ruhe);
+    ruhe.classList.toggle('passt', !!(a && /^https:\/\/(www\.|m\.)?youtube\.com\//i.test(a.url)));
+    ruhe.setAttribute('aria-pressed', String(!!s.ruhe));
+    setSpecial($('#ruhe .ico'), s.ruhe ? 'ruheAn' : 'ruheAus');
+    ruhe.title = s.ruhe ? 'Ablenkungs-Stopp ist an: YouTube ohne Vorschläge, Shorts und Autoplay. Klick schaltet ihn aus, Rechtsklick zeigt mehr.'
+      : 'Ablenkungs-Stopp ist aus. Klick blendet auf YouTube Vorschläge, Shorts und Autoplay aus, Rechtsklick zeigt mehr.';
 
     // Download-Stopp
     const ds = s.downloads || {};

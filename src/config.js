@@ -38,6 +38,7 @@ const DEFAULTS = {
   adblockOffSites: [],
   downloadStop: false,
   toene: { an: true, laut: 60 },
+  ruhe: { an: false, start: true, vorschlaege: true, shorts: true, ende: true, autoplay: true, kommentare: false },
   dns: 'aus',
   dnsCustom: '',
   dnsStrict: true,

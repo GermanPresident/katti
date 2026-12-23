@@ -175,7 +175,7 @@ jobs:
         if: always()
         run: |
           set +e
-          timeout -k 20 11m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --laender 2>&1 | tee selbsttest-9.log
+          timeout -k 20 11m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --user-data-dir=/tmp/katti-laender --katti-selbsttest --laender 2>&1 | tee selbsttest-9.log
           code=${PIPESTATUS[0]}
           echo "Electron-Exitcode: $code"
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-9.log || exit 1
@@ -186,7 +186,7 @@ jobs:
         if: always()
         run: |
           set +e
-          timeout -k 20 11m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --katti-selbsttest --komfort 2>&1 | tee selbsttest-10.log
+          timeout -k 20 11m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --user-data-dir=/tmp/katti-komfort --katti-selbsttest --komfort 2>&1 | tee selbsttest-10.log
           code=${PIPESTATUS[0]}
           echo "Electron-Exitcode: $code"
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-10.log || exit 1
@@ -203,3 +203,8 @@ jobs:
           grep -q "SELBSTTEST FERTIG: .* 0 fehlgeschlagen" selbsttest-8.log || exit 1
           grep -q "SELBSTTEST BEENDET" selbsttest-8.log || { echo "Katti ist nicht sauber beendet worden"; exit 1; }
           [ "$code" = "0" ] || { echo "Katti hat sich beim Beenden mit Code $code verabschiedet"; exit 1; }
+
+      - name: Blick auf das echte YouTube (nur zur Ansicht)
+        if: always()
+        continue-on-error: true
+        run: timeout -k 20 5m xvfb-run -a -s "-screen 0 1440x900x24" npx electron . --user-data-dir=/tmp/katti-youtube --katti-selbsttest --youtube-echt 2>&1 | tee selbsttest-11.log

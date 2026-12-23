@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('kattiUI', {
   adblockToggle: () => send('ui:adblock-toggle'),
   downloadStop: () => send('ui:dl-stop'),
   downloadMenu: (x, y) => send('ui:dl-menu', Math.round(x), Math.round(y)),
+  ruhe: () => send('ui:ruhe'),
+  ruheMenu: (x, y) => send('ui:ruhe-menu', Math.round(x), Math.round(y)),
   mascot: () => send('ui:mascot'),
   mascotMenu: (x, y) => send('ui:mascot-menu', Math.round(x), Math.round(y)),
   tabOrder: (id, index) => send('ui:tab-order', Number(id), Math.round(index)),
