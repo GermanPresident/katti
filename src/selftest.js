@@ -781,13 +781,17 @@ async function laenderTest(k) {
   await waitFor(() => st().active === 'tor:NL', 2000, 10);
   await done();
   ok(st().phase === 'verbunden' && st().code === 'NL' && st().ip !== ipDe, 'Wechsel in die Niederlande', `${((Date.now() - t0) / 1000).toFixed(1)} s · ${st().ip} ${st().code} ${st().error}`);
-  const seen = [];
-  for (let i = 0; i < 6; i++) {
+  // Im echten Tor-Netz bricht schon mal eine Verbindung ab. Das zählt extra und nicht als falsches Land.
+  const where = [];
+  const broken = [];
+  for (let i = 0; i < 14 && where.length < 6; i++) {
     await session.defaultSession.closeAllConnections();
-    try { seen.push(await (await session.defaultSession.fetch('https://check.torproject.org/api/ip?' + i, { cache: 'no-store' })).json()); } catch (e) { seen.push({ IP: e.message }); }
+    try {
+      const { IP } = await (await session.defaultSession.fetch('https://check.torproject.org/api/ip?' + i, { cache: 'no-store', signal: AbortSignal.timeout(15000) })).json();
+      where.push(`${await require('./torland').countryOf(IP) || '?'} ${IP}`);
+    } catch (e) { broken.push(e.message); }
   }
-  const where = await Promise.all(seen.map((x) => require('./torland').countryOf(x.IP)));
-  ok(where.every((c) => c === 'NL'), 'Auch weitere Verbindungen enden alle im gewählten Land', where.join(' '));
+  ok(where.length >= 4 && where.every((c) => c.startsWith('NL ')), 'Auch weitere Verbindungen enden alle im gewählten Land', `${where.join(', ')}${broken.length ? ' · abgebrochen: ' + broken.join(' | ') : ''}`);
   k.loadInTab(page, 'https://check.torproject.org/');
   await settle(page.wc);
   await foto('35-niederlande');
