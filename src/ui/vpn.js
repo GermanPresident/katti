@@ -59,6 +59,7 @@
     } else b.append(el('span', 'noflag'));
     const name = el('span', 'name', e.land);
     if (e.server && e.server !== e.land) name.append(el('small', '', e.server));
+    else if (e.leer) { b.classList.add('leer'); name.append(el('small', '', 'Gerade kein Server ohne Konto')); }
     else if (recent && !e.server) name.append(el('small', '', 'ohne Konto'));
     b.append(name);
     if (active) b.append(el('span', 'mark' + (st.phase === 'verbunden' ? ' good' : ''), st.phase === 'verbunden' ? 'verbunden' : st.phase === 'fehler' ? 'nochmal' : '…'));

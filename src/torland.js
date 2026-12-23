@@ -212,7 +212,9 @@ async function readExits() {
 async function setCountry(cc) {
   if (!ctl) throw new Error('Tor läuft nicht.');
   if (Date.now() - exitsAt > 60 * 60 * 1000) await readExits().catch(() => {});
-  if (exits.length && !exits.some((e) => e.cc === cc)) throw new Error(`${laender.name(cc)}: Dort gibt es gerade keinen Ausgang. Nimm ein anderes Land.`);
+  if (exits.length && !exits.some((e) => e.cc === cc)) {
+    throw Object.assign(new Error(`${laender.name(cc)}: Ohne Konto geht das gerade nicht, dort steht im Tor-Netz kein Server. Mit einer VPN-Datei für das Land klappt es.`), { code: 'KEIN_AUSGANG' });
+  }
   await ctl.send(`SETCONF ExitNodes={${cc.toLowerCase()}} StrictNodes=1`);
   for (const line of await ctl.send('GETINFO circuit-status')) {
     const m = /^(?:circuit-status=)?(\d+) (?:LAUNCHED|BUILT|EXTENDED|GUARD_WAIT)\b/.exec(line);

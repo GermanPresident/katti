@@ -30,7 +30,7 @@ function name(code) {
 }
 
 // Zusätzliche Suchwörter, damit man auch „Holland“, „England“ oder „Germany“ tippen kann.
-const EXTRA = { NL: 'holland', GB: 'england uk vereinigtes königreich', US: 'amerika vereinigte staaten', KR: 'südkorea korea', CZ: 'tschechische republik', AE: 'dubai' };
+const EXTRA = { NL: 'holland', GB: 'england uk vereinigtes königreich', US: 'amerika vereinigte staaten', KR: 'südkorea korea', CZ: 'tschechische republik', AE: 'dubai', ID: 'bali jakarta' };
 function searchText(code) {
   const cc = clean(code);
   return cc ? [cc, name(cc), en.of(cc), EXTRA[cc] || ''].join(' ').toLowerCase() : '';

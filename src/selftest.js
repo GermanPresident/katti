@@ -791,6 +791,25 @@ async function laenderTest(k) {
   await settle(page.wc);
   await foto('35-niederlande');
 
+  console.log('SELBSTTEST Info: Länder ohne Konto: ' + (k.config.get().vpn.torLaender || []).map((e) => e.cc + ' ' + e.n).join(', '));
+  // Indonesien steht immer in der Liste. Gibt es dort keinen Server, bleibt die alte Verbindung.
+  await open();
+  const indo = await p("(() => { const r = document.querySelector('.land[data-id=\"tor:ID\"]'); return r ? r.textContent : ''; })()");
+  ok(/Indonesien/.test(indo), 'Indonesien steht in der Liste', indo);
+  await pickLand('tor:ID');
+  await waitFor(() => st().active === 'tor:ID', 2000, 5);
+  await sleep(300);
+  await done(60000);
+  if ((k.config.get().vpn.torLaender || []).some((e) => e.cc === 'ID')) {
+    ok(st().phase !== 'verbunden' || st().active === 'tor:ID', 'Indonesien verbunden oder ehrlich gemeldet', JSON.stringify({ p: st().phase, c: st().code, e: st().error }));
+  } else {
+    await waitFor(() => st().phase === 'verbunden', 30000, 100);
+    await sleep(300);
+    ok(st().active === 'tor:NL' && st().code === 'NL', 'Kein Server in Indonesien: zurück in die Niederlande', JSON.stringify({ a: st().active, c: st().code }));
+    ok(/Indonesien/.test(await p("document.querySelector('#msg').textContent")), 'Auswahl erklärt, warum', await p("document.querySelector('#msg').textContent"));
+    await foto('35b-indonesien');
+  }
+
   // Schnell hintereinander klicken: das letzte Land gewinnt.
   await open();
   await pickLand('tor:DE');

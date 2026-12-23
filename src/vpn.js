@@ -23,7 +23,7 @@ const BLACKHOLE = { proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loo
 
 let hooks = { encrypt: (s) => s, decrypt: (s) => s, onChange: () => {}, applyProxy: async () => {}, ipInfo: async () => ({}), torIp: async () => '', geoFile: () => '' };
 let proc = null;
-let state = { phase: 'aus', port: null, infoPort: null, error: '', ip: '', land: '', code: '', since: 0, profile: '', progress: 0, kind: '', cc: '' };
+let state = { phase: 'aus', port: null, infoPort: null, error: '', ip: '', land: '', code: '', since: 0, profile: '', progress: 0, kind: '', cc: '', reason: '' };
 let run = 0; // zählt jeden Verbindungsversuch: ein neuer macht alle älteren ungültig
 let restarts = 0;
 let stopping = false;
@@ -149,6 +149,20 @@ async function connect(id) {
   save({ active: id, enabled: true });
   restarts = 0;
   await start();
+  // In diesem Land gibt es ohne Konto gerade keinen Server: zurück zu dem, was vorher war.
+  if (cfg().active === id && state.phase === 'fehler' && state.reason === 'KEIN_AUSGANG') {
+    const message = state.error;
+    if (torland.exits().length) save({ torLaender: torland.exits() });
+    if (c.enabled && c.active !== id && usable(c.active)) {
+      save({ active: c.active });
+      await start();
+    } else {
+      save({ active: c.active === id ? '' : c.active, enabled: false });
+      stop();
+      await hooks.applyProxy();
+    }
+    throw new Error(message);
+  }
   return status();
 }
 
@@ -316,14 +330,14 @@ async function start() {
 async function startTor(cc, mine) {
   stop(true);
   stopping = false;
-  setState({ phase: 'verbindet', error: '', ip: '', land: '', code: '', profile: laender.name(cc), since: 0, progress: 0, kind: 'tor', cc });
+  setState({ phase: 'verbindet', error: '', reason: '', ip: '', land: '', code: '', profile: laender.name(cc), since: 0, progress: 0, kind: 'tor', cc });
   await hooks.applyProxy(); // Not-Aus sofort aktiv
   const current = () => mine === run && cfg().enabled;
   const fail = async (err) => {
     if (!current()) return state;
     for (const w of torland.warnings()) log.push('Tor: ' + w);
     log.splice(0, Math.max(0, log.length - 60));
-    setState({ phase: 'fehler', error: String((err && err.message) || err) });
+    setState({ phase: 'fehler', error: String((err && err.message) || err), reason: (err && err.code) || '' });
     await hooks.applyProxy();
     return state;
   };
@@ -447,13 +461,17 @@ function status() {
 // Bis zur ersten Verbindung eine übliche Auswahl, danach die Länder, die wirklich gerade Ausgänge haben.
 const TOR_START = ['DE', 'NL', 'US', 'SE', 'CH', 'AT', 'FR', 'PL', 'RO', 'FI', 'NO', 'GB', 'CA', 'LU'];
 
+// Diese Länder stehen immer in der Liste, auch wenn es dort ohne Konto gerade keinen Server gibt.
+const IMMER = ['ID'];
+
 // Alles, was die Länder-Auswahl braucht (nur für sie, damit der normale Zustand klein bleibt).
 function choices() {
   const c = cfg();
-  const live = c.torLaender.filter((e) => e && laender.clean(e.cc) && e.n >= 2).map((e) => laender.clean(e.cc));
+  const live = c.torLaender.filter((e) => e && laender.clean(e.cc) && e.n >= 1).map((e) => laender.clean(e.cc));
   const byName = (a, b) => a.land.localeCompare(b.land, 'de');
   const tor = torland.available()
-    ? (live.length ? live : TOR_START).map((cc) => ({ id: 'tor:' + cc, cc, land: laender.name(cc), search: laender.searchText(cc) })).sort(byName)
+    ? [...new Set([...(live.length ? live : TOR_START), ...IMMER])]
+      .map((cc) => ({ id: 'tor:' + cc, cc, land: laender.name(cc), search: laender.searchText(cc), leer: live.length > 0 && !live.includes(cc) })).sort(byName)
     : [];
   const fast = c.profiles.map((p) => ({
     id: p.id, cc: p.cc || '', land: laender.name(p.cc) || p.name, server: p.name,

@@ -72,6 +72,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .land.on .name { font-weight: 650; }
 .land.on .mark { color: var(--accent); font-weight: 600; }
 .land.on .mark.good { color: var(--on); }
+.land.leer img, .land.leer .name { opacity: 0.6; }
 .land.new { background: rgba(90, 211, 122, 0.14); }
 .tip { display: flex; align-items: center; gap: 10px; margin: 4px 6px 2px; padding: 8px 6px 8px 12px; border-radius: 10px; background: rgba(255, 154, 60, 0.1); font-size: 12.5px; }
 .tip span { flex: 1; }
